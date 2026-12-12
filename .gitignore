@@ -38,3 +38,7 @@ Output/
 APIKeysLocal.cs
 ResXManager.config.xml
 .claude/skills
+
+# Nix
+/result
+/result-*
