@@ -1,5 +1,5 @@
 {
-  description = "ShareX Rust port for Linux";
+  description = "ShareX Rust port for Linux and macOS";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -20,6 +20,8 @@
     systems = [
       "x86_64-linux"
       "aarch64-linux"
+      # Microsoft ships no ONNX Runtime for Intel macOS.
+      "aarch64-darwin"
     ];
     forAllSystems = f:
       lib.genAttrs systems (
@@ -62,23 +64,27 @@
         libxrandr
       ];
 
-    # nixpkgs' default ffmpeg has no XCB grabbing; recording on X11 uses x11grab.
-    ffmpegWithX11Grab = pkgs:
-      pkgs.ffmpeg.override {
-        withXcb = true;
-        withXcbShape = true;
-        withXcbShm = true;
-        withXcbxfixes = true;
-      };
+    # nixpkgs' default ffmpeg has no XCB grabbing; recording on X11 uses x11grab. On macOS it has AVFoundation.
+    ffmpegFor = pkgs:
+      if pkgs.stdenv.hostPlatform.isLinux
+      then
+        pkgs.ffmpeg.override {
+          withXcb = true;
+          withXcbShape = true;
+          withXcbShm = true;
+          withXcbxfixes = true;
+        }
+      else pkgs.ffmpeg;
 
     mkSharex = pkgs: let
       inherit (pkgs) stdenv;
+      inherit (stdenv.hostPlatform) isLinux isDarwin;
       rustToolchain = pkgs.rust-bin.stable.latest.minimal;
       rustPlatform = pkgs.makeRustPlatform {
         cargo = rustToolchain;
         rustc = rustToolchain;
       };
-      libraries = linuxLibraries pkgs;
+      libraries = lib.optionals isLinux (linuxLibraries pkgs);
       cargoTarget = stdenv.hostPlatform.rust.cargoShortTarget;
 
       # Keep in step with ONNXRUNTIME in crates/sharex-onnx/build.rs. Its build script normally downloads this
@@ -114,7 +120,7 @@
         # Only what the build reads, so editing docs or this flake does not rebuild ShareX.
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [
+          fileset = lib.fileset.unions ([
             ./Cargo.toml
             ./Cargo.lock
             ./crates
@@ -123,7 +129,8 @@
             ./LICENSE.txt
             ./packaging/licenses
             ./scripts/third-party-notices.py
-          ];
+          ]
+          ++ lib.optional isDarwin ./packaging/macos/package-macos.sh);
         };
 
         cargoHash = "sha256-uiyKJpWxGNl9j4f3HSPATXvfe8aDmVXHax5fAt+3rUc=";
@@ -136,20 +143,37 @@
           "sharex-native-messaging-host"
         ];
 
-        nativeBuildInputs = with pkgs; [
-          autoPatchelfHook
-          mold
-          pkg-config
-          python3
-          rustPlatform.bindgenHook
-        ];
+        nativeBuildInputs =
+          (with pkgs; [
+            pkg-config
+            python3
+            rustPlatform.bindgenHook
+          ])
+          ++ lib.optionals isLinux [
+            pkgs.autoPatchelfHook
+            pkgs.mold
+          ]
+          # packaging/macos/package-macos.sh zips the bundle when there is no ditto.
+          ++ lib.optionals isDarwin [
+            pkgs.makeWrapper
+            pkgs.unzip
+            pkgs.zip
+          ];
         buildInputs =
           libraries
           ++ [
             # cargoSetupHook sets LIBSQLITE3_SYS_USE_PKG_CONFIG, so rusqlite links this instead of its bundled copy.
             pkgs.sqlite
+          ]
+          ++ lib.optionals isLinux [
             # libstdc++ for Microsoft's ONNX Runtime.
             stdenv.cc.cc.lib
+          ]
+          ++ lib.optionals isDarwin [
+            # The SDK of CI's Xcode, and the bundle's LSMinimumSystemVersion (MACOSX_DEPLOYMENT_TARGET in
+            # .github/workflows/build.yml).
+            pkgs.apple-sdk_26
+            (pkgs.darwinMinVersionHook "13.4")
           ];
         # Added to the executables' RUNPATH by autoPatchelfHook, so dlopen finds them without a wrapper script.
         # A wrapper would make /proc/<pid>/exe differ from the desktop file's Exec, and KWin would then refuse
@@ -157,7 +181,9 @@
         runtimeDependencies = map lib.getLib libraries;
 
         # mold, as in CI. The cargo hooks choose the C compiler that drives the link themselves.
-        env.RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+        env = lib.optionalAttrs isLinux {
+          RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+        };
 
         # The tests read fixtures from the untracked legacy/ tree and some need a display.
         doCheck = false;
@@ -178,6 +204,16 @@
           cp -r ${gpuiKitSource}/themes "$cargoDepsCopy/themes"
           cp ${gpuiKitSource}/README.md "$cargoDepsCopy/README.md"
           chmod -R u+w "$cargoDepsCopy/crates" "$cargoDepsCopy/themes" "$gpuiKitDir/assets" "$gpuiKitDir/base"
+        ''
+        + lib.optionalString isDarwin ''
+          # gpui-fast-apple's build script compiles the Metal shaders with `xcrun metal`, which the sandbox does not
+          # have, unless `runtime_shaders` is on; the app then compiles them when it starts. Its cbindgen step reads
+          # `../gpui/src`, a symlink next to the crate in the repository; a symlink in the vendor folder would be
+          # taken for a crate, so it reads the copy in crates/ instead.
+          gpuiAppleDir=$(echo "$cargoDepsCopy"/source-git-*/gpui-fast-apple-*)
+          [ -f "$gpuiAppleDir/Cargo.toml" ] || { echo "no gpui-fast-apple under $cargoDepsCopy" >&2; exit 1; }
+          substituteInPlace "$gpuiAppleDir/Cargo.toml" --replace-fail 'default = []' 'default = ["runtime_shaders"]'
+          substituteInPlace "$cargoDepsCopy/crates/gpui_apple/build.rs" --replace-fail '.join("../gpui")' '.join("../../crates/gpui")'
         '';
 
         preBuild = ''
@@ -187,12 +223,31 @@
           cp ${onnxRuntime} "$onnxDir/microsoft.ml.onnxruntime.${onnxRuntimeVersion}.nupkg"
         '';
 
-        # The layout of packaging/linux/install-linux.sh: everything in lib/sharex/app, where the executables find
-        # ONNX Runtime, the OCR models and ffmpeg next to themselves.
         installPhase = ''
           runHook preInstall
 
           build="target/${cargoTarget}/$cargoBuildType"
+        ''
+        + (
+          if isDarwin
+          then ''
+            # The bundle of the release, from packaging/macos/package-macos.sh. The sandbox has no codesign, hdiutil
+            # or ditto, so it is left as the linker signed it (ad hoc) and comes as the zip only.
+            bash packaging/macos/package-macos.sh --prebuilt-dir "$build" arm64 "$NIX_BUILD_TOP/package"
+            mkdir -p "$out/Applications"
+            unzip -q "$NIX_BUILD_TOP"/package/ShareX-*-macos-arm64.zip -d "$out/Applications"
+            app="$out/Applications/ShareX.app/Contents/MacOS"
+            # Recording: the app looks for ffmpeg next to itself before PATH.
+            ln -s ${lib.getExe (ffmpegFor pkgs)} "$app/ffmpeg"
+
+            # Wrappers, not symlinks: the executables find ONNX Runtime and ffmpeg next to current_exe, which on
+            # macOS is the path they were started by.
+            makeWrapper "$app/sharex" "$out/bin/sharex"
+            makeWrapper "$app/sharex-trigger" "$out/bin/sharex-trigger"
+          ''
+          else ''
+          # The layout of packaging/linux/install-linux.sh: everything in lib/sharex/app, where the executables find
+          # ONNX Runtime, the OCR models and ffmpeg next to themselves.
           app="$out/lib/sharex/app"
           mkdir -p "$app" "$out/bin"
 
@@ -206,7 +261,7 @@
           cp -r "$build/Models" "$build/Licenses" "$app/"
           python3 scripts/third-party-notices.py --output "$app/Licenses/ThirdPartyNotices.txt"
           # Recording: the app looks for ffmpeg next to itself before PATH.
-          ln -s ${lib.getExe (ffmpegWithX11Grab pkgs)} "$app/ffmpeg"
+          ln -s ${lib.getExe (ffmpegFor pkgs)} "$app/ffmpeg"
 
           ln -s "$app/sharex" "$out/bin/sharex"
           ln -s "$app/sharex-trigger" "$out/bin/sharex-trigger"
@@ -254,6 +309,9 @@
           Name=Capture active window
           Exec=$out/bin/sharex -ActiveWindow
           EOF
+        ''
+        )
+        + ''
 
           runHook postInstall
         '';
@@ -283,13 +341,15 @@
             ];
           })
           clang
-          (ffmpegWithX11Grab pkgs)
+          (ffmpegFor pkgs)
         ];
-        # `cargo run` loads these with dlopen; the downloaded ONNX Runtime needs libstdc++.
-        LD_LIBRARY_PATH = lib.makeLibraryPath (linuxLibraries pkgs ++ [pkgs.stdenv.cc.cc.lib]);
-        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "clang";
-        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER = "clang";
-        RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+        env = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # `cargo run` loads these with dlopen; the downloaded ONNX Runtime needs libstdc++.
+          LD_LIBRARY_PATH = lib.makeLibraryPath (linuxLibraries pkgs ++ [pkgs.stdenv.cc.cc.lib]);
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "clang";
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER = "clang";
+          RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
+        };
       };
     });
   };
