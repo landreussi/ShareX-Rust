@@ -16,8 +16,8 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// How long to wait for the user to answer macOS's permission prompt.
-const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
+/// macOS may queue this prompt behind other apps' requests. Bound the silent wait at 00:00:00 (#1909).
+const PROMPT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Makes sure ShareX may open `media`, asking the user when macOS hasn't asked yet.
 ///

@@ -61,18 +61,85 @@ pub fn activate_app(pid: u32) -> bool {
     }
 }
 
-/// `CaptureWindow.Execute`'s activation (#1789): brings the app that owns the window forward, so the window is drawn
-/// as the active one, as on Windows. Returns whether the app was active already (no wait needed then); true when it
-/// can't be found, so the capture doesn't wait for nothing.
-pub fn activate_app_for_capture(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else { return true };
+/// Return false when the caller should allow time for activation or a window raise to repaint.
+pub fn activate_app_for_capture(window: &crate::WindowInfo) -> bool {
+    let Ok(pid) = i32::try_from(window.pid) else { return true };
     if pid <= 0 {
         return true;
     }
     let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else { return true };
-    if app.isActive() {
-        return true;
+    let activating = !app.isActive() && app.activateWithOptions(NSApplicationActivationOptions::empty());
+    // An already active app may have another document in front (#1907). Never request new permissions here.
+    let raised = trusted() && raise_window(pid, window).unwrap_or(false);
+    !activating && !raised
+}
+
+/// Match public Accessibility attributes in global points, including on Retina displays.
+/// If the app omits them or two documents are indistinguishable, keep app-only activation.
+fn raise_window(pid: i32, window: &crate::WindowInfo) -> Option<bool> {
+    use objc2_core_foundation::{CFArray, CFGetTypeID, CFRetained, CFString, CFType, CGPoint, CGSize};
+    use std::ptr::NonNull;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXUIElementCreateApplication(pid: i32) -> *mut CFType;
+        fn AXUIElementSetMessagingTimeout(element: &CFType, seconds: f32) -> i32;
+        fn AXUIElementCopyAttributeValue(element: &CFType, key: &CFString, out: *mut *mut CFType) -> i32;
+        fn AXUIElementPerformAction(element: &CFType, action: &CFString) -> i32;
+        fn AXValueGetTypeID() -> usize;
+        fn AXValueGetValue(value: &CFType, kind: u32, out: *mut std::ffi::c_void) -> bool;
     }
-    // Only the app's front window comes forward; the capture draws the window itself, whatever is in front of it.
-    !app.activateWithOptions(NSApplicationActivationOptions::empty())
+
+    fn attribute(element: &CFType, name: &str) -> Option<CFRetained<CFType>> {
+        let mut out = std::ptr::null_mut();
+        // SAFETY: the element and attribute are live and Copy returns an owned CF object on success.
+        unsafe {
+            if AXUIElementCopyAttributeValue(element, &CFString::from_str(name), &mut out) != 0 {
+                return None;
+            }
+            Some(CFRetained::from_raw(NonNull::new(out)?))
+        }
+    }
+
+    let target = crate::sys::macos_windows::list()?.into_iter().find(|row| row.pid == pid && u64::from(row.id) == window.handle)?;
+    // SAFETY: Create returns an owned application element. AXWindows contains borrowed AX elements
+    // kept alive through the raise by the retained array. AXValue checks the requested type before writing.
+    unsafe {
+        let app = CFRetained::from_raw(NonNull::new(AXUIElementCreateApplication(pid))?);
+        AXUIElementSetMessagingTimeout(&app, 0.25);
+        let windows = attribute(&app, "AXWindows")?;
+        let windows = windows.downcast_ref::<CFArray>()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let mut found = None;
+        for i in 0..windows.count() {
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            let item = windows.value_at_index(i).cast::<CFType>().as_ref()?;
+            AXUIElementSetMessagingTimeout(item, 0.25);
+            let Some(title) = attribute(item, "AXTitle") else { continue };
+            if title.downcast_ref::<CFString>()?.to_string() != window.title {
+                continue;
+            }
+            let pos = attribute(item, "AXPosition")?;
+            let size = attribute(item, "AXSize")?;
+            let mut origin = CGPoint::default();
+            let mut extent = CGSize::default();
+            // AXValueType 1 = CGPoint, 2 = CGSize.
+            if CFGetTypeID(Some(&pos)) != AXValueGetTypeID()
+                || CFGetTypeID(Some(&size)) != AXValueGetTypeID()
+                || !AXValueGetValue(&pos, 1, std::ptr::from_mut(&mut origin).cast())
+                || !AXValueGetValue(&size, 2, std::ptr::from_mut(&mut extent).cast())
+            {
+                return None;
+            }
+            if (origin.x, origin.y, extent.width, extent.height) == (target.x, target.y, target.width, target.height) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(item);
+            }
+        }
+        Some(AXUIElementPerformAction(found?, &CFString::from_str("AXRaise")) == 0)
+    }
 }

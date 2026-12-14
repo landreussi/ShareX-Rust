@@ -32,14 +32,14 @@ pub const RUST_VERSION: &str = env!("SHAREX_RUSTC_VERSION");
 /// GPUI itself, GPUI Fast: the `gpui-fast` version GPUI Fast published, which both ShareX copies below start from (the
 /// test of `Cargo.lock` checks them against it).
 #[cfg(test)]
-pub const GPUI_VERSION: &str = "0.1.22";
+pub const GPUI_VERSION: &str = "0.1.23";
 
-/// ShareX's patched copy of GPUI Fast's core crate (`[patch.crates-io]`, #1441, #1853, #1781), on every platform: what the log
+/// ShareX's patched copy of GPUI Fast's core crate (`[patch.crates-io]`, #1853), on every platform: what the log
 /// names as `GPUI (gpui-fast)`.
-pub const GPUI_CORE_VERSION: &str = "0.1.22+sharex.3";
+pub const GPUI_CORE_VERSION: &str = "0.1.23+sharex.1";
 
 /// ShareX's patched copy of GPUI Fast's Linux platform (`[patch.crates-io]`), named in the log on Linux.
-pub const GPUI_LINUX_VERSION: &str = "0.1.22+sharex.8";
+pub const GPUI_LINUX_VERSION: &str = "0.1.23+sharex.1";
 
 /// What the lines say about this run.
 struct Startup {
@@ -149,7 +149,7 @@ pub(crate) fn command_line(args: impl IntoIterator<Item = OsString>) -> String {
 /// What `ApplicationDiagnostics.WriteStartupFlags` lists, each `true` when it applies to this run.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct StartupFlags {
-    /// `ApplicationInfo.Dev`: always, as the version says `Dev`.
+    /// `ApplicationInfo.Dev` ([`crate::main_window::DEV`]): every build except a release.
     pub dev: bool,
     /// `-multi` or `-m`.
     pub multi_instance: bool,
@@ -184,7 +184,7 @@ pub(crate) fn flags_line(f: StartupFlags) -> Option<String> {
 /// Writes the `Flags:` line for this run (`Program.Run` writes it after creating the application folders).
 pub(crate) fn write_flags(options: &crate::StartOptions, paths: &AppPaths) {
     let flags = StartupFlags {
-        dev: true,
+        dev: crate::main_window::DEV,
         multi_instance: options.commands.iter().any(|c| c.is_command && (c.check_command("multi") || c.check_command("m"))),
         portable: paths.portable,
         silent_run: options.silent,
@@ -356,11 +356,11 @@ mod tests {
         assert_eq!(revs[0], revs[1], "both gpui-fast crates come from the same ShareX/gpui-fast commit");
         assert_eq!(revs[0].len(), 40, "a full commit id: {}", revs[0]);
 
-        // Two more crates are ShareX's copies from the same commit: GPUI Fast's Windows platform (#1720: without it ShareX
-        // can abort on exit) and AccessKit's AT-SPI layer, which GPUI Fast's Linux crate reaches through `accesskit_unix` 0.22
-        // (#1226: without it combo boxes and submenus lose their expanded state and value on Linux). The lock may hold
-        // other versions of AccessKit's crate, so only 0.19 is checked.
-        for (name, version, issue) in [("gpui-fast-windows", GPUI_VERSION, "#1720"), ("accesskit_atspi_common", "0.19.1", "#1226")] {
+        // Two more crates are ShareX's copies from the same commit: GPUI Fast's macOS platform (#1908 popup panel level,
+        // #1921 stale pointer replay during native file drags) and AccessKit's AT-SPI layer, which GPUI Fast's Linux crate
+        // reaches through `accesskit_unix` (#1226: without it combo boxes and submenus lose their expanded state and value
+        // on Linux). The lock may hold other versions of AccessKit's crate, so only 0.21 is checked.
+        for (name, version, issue) in [("gpui-fast-macos", GPUI_VERSION, "#1908, #1921"), ("accesskit_atspi_common", "0.21.2", "#1226")] {
             let line = version.rsplit_once('.').map_or(version, |(minor, _)| minor);
             let pkgs: Vec<String> = packages(name).into_iter().filter(|pkg| pkg.contains(&format!("version = \"{line}."))).collect();
             assert_eq!(pkgs.len(), 1, "{name} {line}: one copy expected in Cargo.lock, found {}", pkgs.len());

@@ -136,7 +136,8 @@ pub fn build_args(s: &Settings, output: &Path) -> Vec<String> {
     let (min, max) = s.codec.quality_range();
     let quality = s.quality.clamp(min, max).to_string();
     let bitrate = format!("{}k", s.bitrate.max(0));
-    let mut a: Vec<String> = vec!["-i".into(), s.input.to_string_lossy().into_owned()];
+    let mut a: Vec<String> = crate::FFMPEG_LOCAL_INPUT.map(String::from).to_vec();
+    a.extend(["-i".into(), s.input.to_string_lossy().into_owned()]);
     let mut push = |items: &[&str]| a.extend(items.iter().map(|x| x.to_string()));
     match s.codec {
         Codec::X264 => {
@@ -374,10 +375,10 @@ mod tests {
     fn arguments_match_build_arguments() {
         assert_eq!(
             joined(&settings(Codec::X264, false, "in.mov")),
-            "-i in.mov -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k -y out.mp4"
+            "-protocol_whitelist file,pipe -i in.mov -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k -y out.mp4"
         );
-        assert_eq!(joined(&settings(Codec::X265, true, "in.mov")), "-i in.mov -c:v libx265 -preset medium -b:v 3000k -tag:v hvc1 -c:a aac -b:a 128k -y out.mp4");
-        assert_eq!(joined(&settings(Codec::Vp9, false, "in.mov")), "-i in.mov -c:v libvpx-vp9 -crf 23 -b:v 0 -c:a libvorbis -q:a 3 -y out.mp4");
+        assert_eq!(joined(&settings(Codec::X265, true, "in.mov")), "-protocol_whitelist file,pipe -i in.mov -c:v libx265 -preset medium -b:v 3000k -tag:v hvc1 -c:a aac -b:a 128k -y out.mp4");
+        assert_eq!(joined(&settings(Codec::Vp9, false, "in.mov")), "-protocol_whitelist file,pipe -i in.mov -c:v libvpx-vp9 -crf 23 -b:v 0 -c:a libvorbis -q:a 3 -y out.mp4");
         // VP8's quality starts at 4, Xvid's ends at 31.
         let mut vp8 = settings(Codec::Vp8, false, "in.mov");
         vp8.quality = 1;
@@ -386,9 +387,9 @@ mod tests {
         xvid.quality = 40;
         assert!(joined(&xvid).contains("-q:v 31 -c:a libmp3lame -q:a 4"));
         // Animations get no audio encoder.
-        assert_eq!(joined(&settings(Codec::X264, false, "in.GIF")), "-i in.GIF -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -movflags +faststart -y out.mp4");
+        assert_eq!(joined(&settings(Codec::X264, false, "in.GIF")), "-protocol_whitelist file,pipe -i in.GIF -c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -movflags +faststart -y out.mp4");
         assert_eq!(
-            build_args(&settings(Codec::Gif, false, "in.mp4"), Path::new("o.gif"))[2..4],
+            build_args(&settings(Codec::Gif, false, "in.mp4"), Path::new("o.gif"))[4..6],
             ["-lavfi".to_string(), "palettegen=stats_mode=full[palette],[0:v][palette]paletteuse=dither=sierra2_4a".to_string()]
         );
         assert!(joined(&settings(Codec::HevcNvenc, false, "in.mov")).contains("-profile:v main -b:v 3000k -tag:v hvc1"));

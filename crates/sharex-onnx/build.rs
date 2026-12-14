@@ -7,10 +7,11 @@
 //!
 //! Each package's licence and third-party notices go in `Licenses/` beside the executables, as the C# app ships them.
 //!
-//! The packages are downloaded once into the user's cache folder and checked against their SHA-256 hash. When the
+//! The packages are downloaded once into the user's cache folder and checked against their SHA-256 hash every time the
+//! script runs, and the files next to the executables are compared byte for byte with the package's. When the
 //! download is not possible (offline, `CARGO_NET_OFFLINE`, `SHAREX_ONNXRUNTIME_SKIP_DOWNLOAD`), the build still
 //! succeeds with a warning; OCR and the Background remover then report that ONNX Runtime is missing, and
-//! `ORT_DYLIB_PATH` can point at a library instead.
+//! `ORT_DYLIB_PATH` can point a debug build at a library instead.
 //!
 //! On macOS it also links Apple Clang's `clang_rt.osx` static runtime, which the statically linked `ort-sys` CoreML
 //! objects needed for `___isPlatformVersionAtLeast`. Nothing links ONNX Runtime statically any more, so nothing should
@@ -108,28 +109,27 @@ fn main() {
     let offline = std::env::var_os("CARGO_NET_OFFLINE").is_some_and(|v| v == "true")
         || std::env::var_os("SHAREX_ONNXRUNTIME_SKIP_DOWNLOAD").is_some_and(|v| !v.is_empty());
     let cache = cache_dir();
-    // A package that could not be had is not tried again for its next file.
-    let mut failed: Vec<(&str, String)> = Vec::new();
+    // Each package is checked once per build, and one that could not be had is not tried again for its next file.
+    let mut packages: Vec<(&str, Result<zip::ZipArchive<fs::File>, String>)> = Vec::new();
     for (package, entry, targets) in &files {
         let name = entry.rsplit('/').next().unwrap();
         // While one is missing the script runs again on every build, so it fills them in once the download works.
         for target in targets {
             println!("cargo:rerun-if-changed={}", target.display());
         }
-        let earlier = failed.iter().find(|(id, _)| *id == package.id).map(|(_, e)| e.clone());
-        let result = match earlier {
-            Some(e) => Err(e),
-            None => extracted_file(&cache, package, entry, offline).inspect_err(|e| failed.push((package.id, e.clone()))),
-        };
-        let extracted = match result {
-            Ok(path) => path,
+        if !packages.iter().any(|(id, _)| *id == package.id) {
+            packages.push((package.id, checked_package(&cache, package, offline)));
+        }
+        let archive = &mut packages.iter_mut().find(|(id, _)| *id == package.id).unwrap().1;
+        let bytes = match archive.as_mut().map_err(|e| e.clone()).and_then(|archive| read_entry(archive, entry)) {
+            Ok(bytes) => bytes,
             Err(e) => {
                 println!("cargo:warning={name} of {} could not be put next to the executables; without ONNX Runtime OCR and the Background remover will not run: {e}", package.id);
                 continue;
             }
         };
         for target in targets {
-            if let Err(e) = copy_if_changed(&extracted, target) {
+            if let Err(e) = write_if_changed(&bytes, target) {
                 println!("cargo:warning={name} could not be copied: {e}");
             }
         }
@@ -161,32 +161,35 @@ fn cache_dir() -> PathBuf {
     base.join("sharex-build").join("onnxruntime")
 }
 
-/// The package's file, extracted once into the cache next to the checked package.
-fn extracted_file(cache: &Path, package: &Package, entry: &str, offline: bool) -> Result<PathBuf, String> {
+/// The package in the cache, checked against its SHA-256 hash on every build (downloaded first when it is missing or
+/// not the pinned one). The entries are read through the handle that was hashed, so what goes next to the executables
+/// is always the pinned package's, whatever else is in the cache folder.
+fn checked_package(cache: &Path, package: &Package, offline: bool) -> Result<zip::ZipArchive<fs::File>, String> {
     let folder = cache.join(format!("{}.{}", package.id.to_lowercase(), package.version));
-    let extracted = folder.join(entry);
-    if extracted.is_file() {
-        return Ok(extracted);
-    }
     let nupkg = folder.join(format!("{}.{}.nupkg", package.id.to_lowercase(), package.version));
-    if !sha256(&nupkg).is_ok_and(|hash| hash == package.sha256) {
-        if offline {
-            return Err(format!("{} {} is not in {} and downloads are off", package.id, package.version, folder.display()));
+    let open_checked = || {
+        let mut file = fs::File::open(&nupkg).ok()?;
+        sha256(&mut file).is_ok_and(|hash| hash == package.sha256).then_some(file)
+    };
+    let file = match open_checked() {
+        Some(file) => file,
+        None if offline => {
+            let (id, version, folder) = (package.id, package.version, folder.display());
+            return Err(format!("{id} {version} is not in {folder} (or does not match its SHA-256) and downloads are off"));
         }
-        download(package, &nupkg)?;
-    }
-    let file = fs::File::open(&nupkg).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", nupkg.display()))?;
-    let mut source = archive.by_name(entry).map_err(|e| format!("{entry} in {}: {e}", nupkg.display()))?;
+        None => {
+            download(package, &nupkg)?;
+            open_checked().ok_or_else(|| format!("{} does not have SHA-256 {}", nupkg.display(), package.sha256))?
+        }
+    };
+    zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", nupkg.display()))
+}
+
+fn read_entry(archive: &mut zip::ZipArchive<fs::File>, entry: &str) -> Result<Vec<u8>, String> {
+    let mut source = archive.by_name(entry).map_err(|e| format!("{entry}: {e}"))?;
     let mut bytes = Vec::new();
-    source.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    // An extracted file only ever lands whole, from a checked package, so one another build put there first is good.
-    if let Err(e) = write_atomically(&extracted, &bytes)
-        && !extracted.is_file()
-    {
-        return Err(e);
-    }
-    Ok(extracted)
+    source.read_to_end(&mut bytes).map_err(|e| format!("{entry}: {e}"))?;
+    Ok(bytes)
 }
 
 fn download(package: &Package, to: &Path) -> Result<(), String> {
@@ -207,7 +210,7 @@ fn download(package: &Package, to: &Path) -> Result<(), String> {
     }
     match write_atomically(to, &bytes) {
         // Another build may have put the checked package there first and be reading it.
-        Err(_) if sha256(to).is_ok_and(|hash| hash == package.sha256) => Ok(()),
+        Err(_) if fs::File::open(to).and_then(sha256).is_ok_and(|hash| hash == package.sha256) => Ok(()),
         result => result,
     }
 }
@@ -228,8 +231,7 @@ fn replace_atomically(path: &Path, write: impl FnOnce(&Path) -> std::io::Result<
     })
 }
 
-fn sha256(path: &Path) -> std::io::Result<String> {
-    let mut file = fs::File::open(path)?;
+fn sha256(mut file: impl Read) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -246,16 +248,14 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-// The libraries are large, so a copy that already has the same size and is not older is kept. A running ShareX or
-// test binary holds the library open on Windows; the copy then fails with a warning and the old one stays.
-fn copy_if_changed(from: &Path, to: &Path) -> Result<(), String> {
-    if let (Ok(a), Ok(b)) = (fs::metadata(from), fs::metadata(to))
-        && a.len() == b.len()
-        && matches!((a.modified(), b.modified()), (Ok(x), Ok(y)) if y >= x)
-    {
+// A file already there is kept only when it has exactly the package's bytes, so one changed after an earlier build is
+// put back. A running ShareX or test binary holds the library open on Windows; the write then fails with a warning and
+// the old one stays.
+fn write_if_changed(bytes: &[u8], to: &Path) -> Result<(), String> {
+    if fs::metadata(to).is_ok_and(|m| m.len() == bytes.len() as u64) && fs::read(to).is_ok_and(|current| current == bytes) {
         return Ok(());
     }
-    replace_atomically(to, |temp| fs::copy(from, temp).map(|_| ()))
+    write_atomically(to, bytes)
 }
 
 fn link_clang_rt_osx() {

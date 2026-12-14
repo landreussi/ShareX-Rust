@@ -127,9 +127,6 @@ impl Stitcher {
         }
         ignore_bottom_offset = ignore_bottom_offset.min(ignore_bottom_offset_max);
 
-        // The last result row compared, `rect.Bottom - ignoreBottomOffset - 1` with the rectangle ending at the
-        // result's bottom. A frame that kept no more rows of the last one than are left out here (a page-sized scroll,
-        // as Page down gives) has nothing to match and ends the capture, in C# too (#1793).
         let rect_bottom = result_height as isize - ignore_bottom_offset as isize - 1;
 
         let mut current_y = current_height as isize - 1;
@@ -149,6 +146,24 @@ impl Stitcher {
                 match_index = current_y as usize;
             }
             current_y -= 1;
+        }
+
+        // A page-sized step can leave only one line in common, entirely inside the
+        // discarded bottom edge (#1793). A weak match above it can even shrink the
+        // result. Require an exact suffix/prefix match with
+        // visible detail so a blank margin alone cannot join unrelated frames.
+        if match_count == 0 || match_index + 1 + ignore_bottom_offset >= current_height {
+            for overlap in (8..=match_limit).rev() {
+                let start = result_height - overlap;
+                if (0..overlap).all(|y| result_row(start + y) == current_row(y))
+                    && (1..overlap).any(|y| current_row(y) != current_row(0))
+                {
+                    match_count = overlap;
+                    match_index = overlap - 1;
+                    ignore_bottom_offset = 0;
+                    break;
+                }
+            }
         }
 
         let mut best_guess = false;
@@ -251,7 +266,7 @@ fn only_the_caret_moved(stitched: &RgbaImage, current: &RgbaImage) -> bool {
 }
 
 /// `ScrollingCaptureManager.StartCapture`: activates the window, waits, optionally scrolls to the top, then captures,
-/// scrolls and stitches until two frames in a row are the same, a frame cannot be stitched or `stop` is set.
+/// scrolls and stitches until the view stays still after a recheck, a frame cannot be stitched or `stop` is set.
 /// `on_frame` hears the result so far after each frame. Returns how it ended and the result.
 pub fn run(
     target: &mut dyn ScrollTarget,
@@ -261,6 +276,7 @@ pub fn run(
 ) -> (ScrollingStatus, Option<RgbaImage>) {
     let mut stitcher = Stitcher::new(options.auto_ignore_bottom_edge);
     let mut result: Option<RgbaImage> = None;
+    let mut confirming_end = false;
     let mut previous: Option<Rc<RgbaImage>> = None;
     // The last frame stitched on. With the Down arrow, a frame where only the caret moved adds nothing to the page; C#
     // stitches it all the same, and the moved caret breaks the match, so a part of the page was lost (#1625). The
@@ -282,8 +298,16 @@ pub fn run(
         if let (Some(last), Some(previous)) = (&last, &previous)
             && images_equal(last, previous)
         {
-            break;
+            // A slow window can still show the previous frame. Recheck without
+            // sending another scroll, which could skip a whole viewport.
+            if confirming_end {
+                break;
+            }
+            confirming_end = true;
+            sleep_unless_stopped(options.scroll_delay.clamp(Duration::from_millis(50), Duration::from_millis(300)), stop);
+            continue;
         }
+        confirming_end = false;
 
         target.scroll(options.scroll_method, options.scroll_amount);
 
@@ -742,25 +766,41 @@ mod tests {
         run(&mut target, &options, &AtomicBool::new(false), |_| {})
     }
 
-    /// Page down keeps only a line or two of the last page (#1793). The match is looked for above the bottom edge that
-    /// `combine` leaves out (the larger of 50 rows and a tenth of the frame, 84 here, and 98 once the 14 rows that end
-    /// every frame alike are added), so a page that keeps no more rows of the last one than that has nothing to match
-    /// and the capture fails after its first frame. C#'s `CombineImages` does the same: run on the same frames of a
-    /// Windows Edit control paged by 29 and by 28 of 30 lines, it also failed after the first frame, and both stitched
-    /// the whole document from a page step of 26 lines (10 Dec 2026). Nearly identical lines don't change that, nor
-    /// does a document of distinct lines.
     #[test]
-    fn page_down_needs_more_overlap_than_the_left_out_bottom_edge_as_in_csharp() {
+    fn page_down_stitches_even_one_line_of_overlap() {
         let document = text_document(900, 300);
-        let height = 30 * 28 + 2;
-        // 28 of 30 lines a page, as TextEdit pages: 58 rows overlap.
-        let (status, result) = page_down(&document, height, 28 * 28);
-        assert_eq!(status, ScrollingStatus::Failed);
-        assert_eq!(result.unwrap(), image::imageops::crop_imm(&document, 0, 0, 900, height).to_image());
-        // 26 of 30 lines: 114 rows overlap, more than the 98 left out, and the whole document is stitched.
-        let (status, result) = page_down(&document, height, 26 * 28);
+        for lines in 20..=29 {
+            let (status, result) = page_down(&document, 30 * 28 + 2, lines * 28);
+            assert_eq!(status, ScrollingStatus::Successful, "{lines} lines");
+            assert!(result.unwrap() == document, "{lines} lines");
+        }
+    }
+
+    #[test]
+    fn wheel_waits_for_a_delayed_repaint_without_scrolling_twice() {
+        struct Delayed(FakeTarget, bool);
+        impl ScrollTarget for Delayed {
+            fn activate(&mut self) {}
+            fn scroll_to_top(&mut self) {}
+            fn scroll(&mut self, _: ScrollMethod, _: u32) {
+                assert!(!self.1);
+                self.1 = true;
+            }
+            fn capture(&mut self) -> Option<RgbaImage> {
+                let frame = self.0.capture();
+                if std::mem::take(&mut self.1) {
+                    self.0.scroll(ScrollMethod::MouseWheel, 2);
+                }
+                frame
+            }
+        }
+        let mut target = Delayed(FakeTarget { page: page(300, 1000), top: 0, height: 400, step: 170, log: vec![] }, false);
+        let options = ScrollingOptions { start_delay: Duration::ZERO, scroll_delay: Duration::ZERO, ..Default::default() };
+        let (status, result) = run(&mut target, &options, &AtomicBool::new(false), |_| {});
         assert_eq!(status, ScrollingStatus::Successful);
-        assert_eq!(result.unwrap(), document);
+        let image = result.unwrap();
+        assert_eq!(image.height(), 1000);
+        assert!(image == target.0.page);
     }
 
     #[test]

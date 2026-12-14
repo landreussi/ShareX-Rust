@@ -948,7 +948,7 @@ pub fn restore_and_activate_window(handle: u64) -> (bool, bool) {
     {
         // Its app comes forward so the window looks active; [`window_content`] draws the window whatever covers it.
         match window_by_handle(handle) {
-            Some((window, _)) => (false, sys::macos::input::activate_app_for_capture(window.pid)),
+            Some((window, _)) => (false, sys::macos::input::activate_app_for_capture(&window)),
             None => (false, true),
         }
     }

@@ -28,7 +28,7 @@ use sharex_ui::scroll_bar::ScrollBarExt;
 use sharex_ui::{content_text, hsla, icon, Theme};
 use sharex_updater::extract::{self, ArchiveFormat, Budget};
 use sharex_updater::keys::ReleaseKey;
-use sharex_updater::manifest::{self, Artifact, ArtifactKind, Digest, VerifiedManifest};
+use sharex_updater::manifest::{self, Artifact, ArtifactKind, Channel, Digest, VerifiedManifest};
 use sharex_updater::mode::InstallMode;
 use sharex_updater::slots::SlotStore;
 use sharex_updater::swap;
@@ -466,6 +466,9 @@ pub struct Staging<'a> {
     pub mode: &'a InstallMode,
     /// The keys the manifest of the release may be signed with.
     pub keyring: &'a [ReleaseKey],
+    /// The channel the user follows: a release whose signed manifest says it is a pre-release is staged only for
+    /// the people who follow the pre-releases.
+    pub channel: Channel,
     /// The time the manifest is read at.
     pub now: DateTime<Utc>,
     /// The root of the slots, when the launcher told the app where they are.
@@ -496,6 +499,8 @@ pub fn stage_update(staging: &Staging) -> Result<StagedUpdate, String> {
     if found <= current {
         return Err(format!("{} is not newer than the running {current}", release.version));
     }
+    // The release page says whether a release is a pre-release, but the page is not signed: the manifest is.
+    manifest::check_channel(release, staging.channel).map_err(|error| error.to_string())?;
 
     let kind = artifact_kind(staging.mode).ok_or_else(|| "this install takes no artifact of a release".to_string())?;
     let artifact = manifest::select_artifact(release, std::env::consts::OS, std::env::consts::ARCH, kind).map_err(|error| error.to_string())?;
@@ -513,6 +518,8 @@ pub fn stage_update(staging: &Staging) -> Result<StagedUpdate, String> {
             if release.seq <= state.last_seq {
                 return Err(format!("the manifest {} is not newer than the last one ({})", release.seq, state.last_seq));
             }
+            // A version the launcher put on the skiplist failed to start twice: it is not put in a slot again.
+            manifest::check_not_failed(release, &state.failed_versions).map_err(|error| error.to_string())?;
             swap::stage_into_inactive_slot(&store, release, artifact, &bytes).map_err(|error| error.to_string())?;
             Ok(StagedUpdate {
                 tag,
@@ -781,6 +788,7 @@ fn stage_in_background_with(
         mode,
         keyring,
         now,
+        channel: if request.include_pre_release { Channel::Prerelease } else { Channel::Stable },
         slot_root: slot_root(),
     };
     match stage_update(&staging) {
@@ -1651,9 +1659,74 @@ mod tests {
 
     /// The bytes of the test manifest and the signature over them.
     fn signed_manifest() -> (Vec<u8>, Vec<u8>) {
-        let bytes = serde_json::to_vec(&test_manifest()).expect("the manifest is written");
+        sign_manifest(&test_manifest())
+    }
+
+    /// The bytes of a manifest and the signature over them.
+    fn sign_manifest(manifest: &sharex_updater::manifest::ReleaseManifest) -> (Vec<u8>, Vec<u8>) {
+        let bytes = serde_json::to_vec(manifest).expect("the manifest is written");
         let signature = test_signing_key().sign(&bytes).to_bytes().to_vec();
         (bytes, signature)
+    }
+
+    /// Stages the test release into the slots of `root` for a user of `channel`, from a server that answers
+    /// with `bodies`.
+    fn stage_into(root: &Path, channel: Channel, bodies: Vec<Vec<u8>>) -> (Result<StagedUpdate, String>, Vec<String>) {
+        let (base, server) = serve_bytes(bodies);
+        let mode = InstallMode::AbSlot {
+            root: root.to_path_buf(),
+        };
+        let keyring = test_keyring();
+        let job = Job::default();
+        let staging = Staging {
+            base: &base,
+            job: &job,
+            tag: TEST_TAG,
+            current: TEST_CURRENT,
+            mode: &mode,
+            keyring: &keyring,
+            now: test_now(),
+            channel,
+            slot_root: Some(root.to_path_buf()),
+        };
+        let staged = stage_update(&staging);
+        (staged, server.join().unwrap())
+    }
+
+    #[test]
+    fn a_signed_pre_release_is_not_staged_for_the_stable_channel() {
+        let mut release = test_manifest();
+        release.channel = Channel::Prerelease;
+        let (manifest, signature) = sign_manifest(&release);
+
+        // The release page may call the release stable; the signed manifest says it is a pre-release.
+        let root = temp_root("prerelease-stable");
+        let (staged, requests) = stage_into(&root, Channel::Stable, vec![manifest.clone(), signature.clone()]);
+        let error = staged.err().expect("a pre-release is not for the stable channel");
+        assert!(error.contains("pre-release"), "{error}");
+        assert_eq!(requests.len(), 2, "the artifact may not be asked for");
+        assert!(SlotStore::new(root).load().expect("the state is read").pending.is_none());
+
+        // The same release is staged for a user who follows the pre-releases.
+        let root = temp_root("prerelease-prerelease");
+        let (staged, _) = stage_into(&root, Channel::Prerelease, vec![manifest, signature, slot_archive()]);
+        assert_eq!(staged.expect("the pre-release is staged").action, StagedAction::RestartToSlot);
+    }
+
+    #[test]
+    fn a_version_that_failed_to_start_is_not_staged_again() {
+        let root = temp_root("failed-version");
+        let store = SlotStore::new(root.clone());
+        let mut state = sharex_updater::slots::SlotState::default();
+        state.failed_versions.push(TEST_VERSION.to_string());
+        store.save(&state).expect("the state is written");
+
+        let (manifest, signature) = signed_manifest();
+        let (staged, _) = stage_into(&root, Channel::Stable, vec![manifest, signature, slot_archive()]);
+        let error = staged.err().expect("the version is on the skiplist");
+        assert!(error.contains("failed to start"), "{error}");
+        let state = store.load().expect("the state is read");
+        assert!(state.pending.is_none(), "nothing waits to be tried");
     }
 
     /// A folder of the tests, made fresh.
@@ -1741,6 +1814,7 @@ mod tests {
             mode: &mode,
             keyring: &keyring,
             now: test_now(),
+            channel: Channel::Stable,
             slot_root: Some(root.clone()),
         };
         let staged = stage_update(&staging).expect("the release is staged");

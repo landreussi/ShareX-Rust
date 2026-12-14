@@ -351,8 +351,8 @@ pub fn set_max_size(window: &gpui::Window, width: f32, height: f32) -> bool {
     }
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
-        if let Some(target @ gpui_linux::external_drop::DropWindow::Wayland(_)) = linux_drop::drop_window(window) {
-            return gpui_linux::window_size::set_max_size(target, Some(gpui::size(gpui::px(width), gpui::px(height))));
+        if let Some(target @ gpui_platform_linux::external_drop::DropWindow::Wayland(_)) = linux_drop::drop_window(window) {
+            return gpui_platform_linux::window_size::set_max_size(target, Some(gpui::size(gpui::px(width), gpui::px(height))));
         }
         let scale = window.scale_factor();
         x11::set_max_size(window, ((width * scale) as i32, (height * scale) as i32))

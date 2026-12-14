@@ -50,3 +50,5 @@ CustomUploaderItem.DeletionURL # Modelled; written only when the loaded JSON had
 CustomUploaderItem.ErrorMessage # Modelled; written only when the loaded JSON had it (WirePresence)
 CustomUploaderItem.FileFormName # Modelled; written only when the loaded JSON had it (WirePresence)
 CustomUploaderItem.ThumbnailURL # Modelled; written only when the loaded JSON had it (WirePresence)
+UploadersConfig.PhotobucketAccountInfo # Photobucket is removed (D093): its old API is gone and there is no public one; kept through `other`
+UploadersConfig.PhotobucketOAuthInfo # Photobucket is removed (D093): its old API is gone and there is no public one; kept through `other`

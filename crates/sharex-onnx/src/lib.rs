@@ -7,10 +7,14 @@
 //! without the library; OCR and the Background remover then report why they can't run. The build puts the library
 //! next to the executables (see `build.rs`).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::anyhow;
+
+#[cfg(windows)]
+mod signature;
 
 /// The process's ONNX Runtime environment, built on first use. Built under a lock, so two first callers cannot race;
 /// a failed load or build is tried again next time.
@@ -25,21 +29,27 @@ pub fn environment() -> anyhow::Result<&'static ort::environment::Environment> {
         return Ok(environment);
     }
     let path = library_path();
+    // On Windows the libraries must carry Microsoft's signature before any of their code runs (see `signature.rs`). A
+    // debug build that `ORT_DYLIB_PATH` points at a developer's own, unsigned build of the library loads it as it is.
+    #[cfg(windows)]
+    if !(cfg!(debug_assertions) && std::env::var_os("ORT_DYLIB_PATH").is_some_and(|p| !p.is_empty())) {
+        signature::check_libraries(&path)?;
+    }
     if !path.is_file() {
         return Err(anyhow!("ONNX Runtime is missing: {} was not found.", path.display()));
     }
+    // `ort` reads `ORT_DYLIB_PATH` itself only when its API is used before a library is loaded. This loads one first,
+    // and every session is built on the environment it returns, so that never happens.
     let builder = ort::init_from(&path).map_err(|e| anyhow!("ONNX Runtime could not be loaded: {e}"))?;
     let environment = builder.with_name("ShareX").build()?;
     Ok(ENVIRONMENT.get_or_init(|| environment))
 }
 
-/// `ORT_DYLIB_PATH` when it is set (as `ort` reads it), else the library next to the executable. Never a bare name for
-/// the system to find: Windows has an older `onnxruntime.dll` of its own in System32.
+/// In a debug build `ORT_DYLIB_PATH` when it is set (as `ort` reads it), else the library next to the executable. Never
+/// a bare name for the system to find: Windows has an older `onnxruntime.dll` of its own in System32.
 fn library_path() -> PathBuf {
-    if let Some(path) = std::env::var_os("ORT_DYLIB_PATH").filter(|p| !p.is_empty()) {
-        // Made absolute here, from the working folder, so `ort` loads the file checked below.
-        let path = PathBuf::from(path);
-        return std::path::absolute(&path).unwrap_or(path);
+    if let Some(path) = library_override(cfg!(debug_assertions), std::env::var_os("ORT_DYLIB_PATH")) {
+        return path;
     }
     let exe = std::env::current_exe().ok();
     let folder = exe.as_deref().and_then(Path::parent).unwrap_or(Path::new("."));
@@ -50,6 +60,15 @@ fn library_path() -> PathBuf {
         return profile.join(library_file_name());
     }
     beside
+}
+
+/// `ORT_DYLIB_PATH`, for a developer's own build of the library. A release build ignores it and only ever loads the
+/// library it ships with, as the C# app does: an environment variable is no reason for ShareX to load code from
+/// elsewhere.
+fn library_override(debug: bool, value: Option<OsString>) -> Option<PathBuf> {
+    let path = PathBuf::from(value.filter(|v| debug && !v.is_empty())?);
+    // Made absolute here, from the working folder, so `ort` loads the file `environment` checked.
+    Some(std::path::absolute(&path).unwrap_or(path))
 }
 
 /// `<target>/<profile>` for a test binary that Cargo's build directory layout runs from
@@ -111,6 +130,17 @@ mod tests {
         assert_eq!(super::cargo_profile_folder(Path::new("out")), None);
         // Only Cargo's 16 hex digit hash folder, not any folder there.
         assert_eq!(super::cargo_profile_folder(&profile.join("build").join("sharex").join("app").join("out")), None);
+    }
+
+    #[test]
+    fn only_a_debug_build_honours_ort_dylib_path() {
+        use std::ffi::OsString;
+        let set = || Some(OsString::from("my-onnxruntime"));
+        assert_eq!(super::library_override(false, set()), None);
+        let path = super::library_override(true, set()).unwrap();
+        assert!(path.is_absolute() && path.ends_with("my-onnxruntime"), "{}", path.display());
+        assert_eq!(super::library_override(true, Some(OsString::new())), None);
+        assert_eq!(super::library_override(true, None), None);
     }
 
     #[test]

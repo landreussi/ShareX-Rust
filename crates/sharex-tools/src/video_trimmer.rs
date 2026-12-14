@@ -60,7 +60,9 @@ pub fn suggested_name(input: &Path, precise: bool) -> String {
 
 /// `BuildTrimArguments`.
 pub fn build_args(input: &Path, output: &Path, start: f64, end: f64, precise: bool) -> Vec<String> {
-    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error", "-ss"].map(String::from).to_vec();
+    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).to_vec();
+    args.extend(crate::FFMPEG_LOCAL_INPUT.map(String::from));
+    args.push("-ss".into());
     args.push(timestamp(start));
     args.push("-i".into());
     args.push(input.to_string_lossy().into_owned());
@@ -317,13 +319,13 @@ mod tests {
         let args = build_args(Path::new("in.mp4"), Path::new("out.mp4"), 1.5, 4.0, false);
         assert_eq!(
             args.join(" "),
-            "-hide_banner -nostdin -v error -ss 1.5 -i in.mp4 -t 2.5 -map 0:V:0 -map 0:a? -map_chapters -1 -map 0:s? -c copy \
+            "-hide_banner -nostdin -v error -protocol_whitelist file,pipe -ss 1.5 -i in.mp4 -t 2.5 -map 0:V:0 -map 0:a? -map_chapters -1 -map 0:s? -c copy \
              -avoid_negative_ts make_zero -progress pipe:1 -nostats -n out.mp4"
         );
         let args = build_args(Path::new("in.mkv"), Path::new("out.mp4"), 0.0, 2.0, true);
         assert_eq!(
             args.join(" "),
-            "-hide_banner -nostdin -v error -ss 0 -i in.mkv -t 2 -map 0:V:0 -map 0:a? -map_chapters -1 -c:v libx264 -preset fast \
+            "-hide_banner -nostdin -v error -protocol_whitelist file,pipe -ss 0 -i in.mkv -t 2 -map 0:V:0 -map 0:a? -map_chapters -1 -c:v libx264 -preset fast \
              -crf 18 -vf pad=ceil(iw/2)*2:ceil(ih/2)*2 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart -progress pipe:1 \
              -nostats -n out.mp4"
         );

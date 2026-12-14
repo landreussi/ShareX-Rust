@@ -55,7 +55,7 @@ const HEADER_PAD_X: f32 = 18.0;
 const HEADER_PAD_Y: f32 = 10.0;
 const BODY_MARGIN_TOP: f32 = 10.0;
 const BODY_MARGIN_BOTTOM: f32 = 12.0;
-const LEFT_COLUMN_GAP: f32 = 8.0;
+const RIGHT_COLUMN_GAP: f32 = 8.0;
 const OPTIONS_CARD_PADDING: f32 = 4.0;
 const OPTIONS_CONTENT_MARGIN_Y: f32 = 6.0;
 const SECTION_GAP: f32 = 8.0;
@@ -869,28 +869,27 @@ impl AfterCaptureWindow {
                 let _ = entity.update(cx, |this, cx| this.on_copy(window, cx));
             });
         let compact = |b: gpui::Stateful<gpui::Div>| b.min_w(px(96.0)).min_h(px(ACTION_BUTTON_HEIGHT)).px(px(14.0)).py(px(4.0));
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(7.0))
-            .child(copy)
-            .child(div().flex_1())
-            .child(
-                sharex_ui::a11y::name(compact(sharex_ui::dialog::primary_button("after-capture-continue", p)), tr(m::AfterCaptureWindow_Continue))
-                    .child(tr(m::AfterCaptureWindow_Continue))
-                    .on_click(cx.listener(|this, _, window, cx| this.on_continue(window, cx)))
-                    .map(|d| sharex_ui::focus::tab_stop(d, true, p)),
-            )
-            .child(
-                sharex_ui::a11y::name(compact(sharex_ui::dialog::button("after-capture-cancel", p)), tr(m::AfterCaptureWindow_Cancel))
-                    .child(tr(m::AfterCaptureWindow_Cancel))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.cancel_notify(cx);
-                        window.remove_window();
-                    }))
-                    .map(|d| sharex_ui::focus::tab_stop(d, true, p)),
-            )
+        let mut row = div().flex_none().flex().items_center().gap(px(7.0)).child(copy).child(div().flex_1());
+        for action in FOOTER_ACTIONS {
+            row = match action {
+                FooterAction::Cancel => row.child(
+                    sharex_ui::a11y::name(compact(sharex_ui::dialog::button("after-capture-cancel", p)), tr(m::AfterCaptureWindow_Cancel))
+                        .child(tr(m::AfterCaptureWindow_Cancel))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.cancel_notify(cx);
+                            window.remove_window();
+                        }))
+                        .map(|d| sharex_ui::focus::tab_stop(d, true, p)),
+                ),
+                FooterAction::Continue => row.child(
+                    sharex_ui::a11y::name(compact(sharex_ui::dialog::primary_button("after-capture-continue", p)), tr(m::AfterCaptureWindow_Continue))
+                        .child(tr(m::AfterCaptureWindow_Continue))
+                        .on_click(cx.listener(|this, _, window, cx| this.on_continue(window, cx)))
+                        .map(|d| sharex_ui::focus::tab_stop(d, true, p)),
+                ),
+            };
+        }
+        row
     }
 
     fn preview_panel(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -899,6 +898,7 @@ impl AfterCaptureWindow {
                 .id("after-capture-preview")
                 .flex_1()
                 .min_w_0()
+                .min_h_0()
                 .relative()
                 .overflow_hidden()
                 .child(sharex_ui::fields::empty_state(
@@ -914,6 +914,7 @@ impl AfterCaptureWindow {
             .id("after-capture-preview")
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .relative()
             .overflow_hidden()
             .child(image_preview("after-capture-image", preview, p).on_menu(move |position, _, cx| {
@@ -921,6 +922,15 @@ impl AfterCaptureWindow {
             }))
     }
 }
+
+/// Right-aligned footer button order under the image preview: Cancel to the left of Continue at bottom right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FooterAction {
+    Cancel,
+    Continue,
+}
+
+const FOOTER_ACTIONS: [FooterAction; 2] = [FooterAction::Cancel, FooterAction::Continue];
 
 /// A section's `StackPanel` (a title over its items, `Spacing` 2 or 4) as Avalonia lays it out in the outer one: each
 /// child's origin from the unrounded sum of the sizes and the spacing (halves to even) and the panel's height rounded up
@@ -971,14 +981,23 @@ fn estimated_worst_case_content_height(also_count: usize, upload_count: usize, l
 }
 
 /// Estimates the visible content height inside the options scroll viewer at `window_height` and `scale`.
+/// The options card takes the full body height now that the file name input and footer buttons sit below the preview.
 #[cfg(test)]
 fn estimated_options_viewport_height(window_height: f32, header_height: f32, scale: f32) -> f32 {
     let (body_top, body_bottom) = body_margins(header_height, scale);
     let body_height = window_height - header_height - body_top - body_bottom;
-    let below_card = LEFT_COLUMN_GAP + FILE_NAME_HEIGHT + LEFT_COLUMN_GAP + ACTION_BUTTON_HEIGHT;
     let border = 2.0 * sharex_ui::layout_round::round(1.0, scale);
     let content_margin = 2.0 * sharex_ui::layout_round::round(OPTIONS_CONTENT_MARGIN_Y, scale);
-    body_height - below_card - border - 2.0 * OPTIONS_CARD_PADDING - content_margin
+    body_height - border - 2.0 * OPTIONS_CARD_PADDING - content_margin
+}
+
+/// Estimates the height left for the image preview above the file name input and footer buttons.
+#[cfg(test)]
+fn estimated_preview_height(window_height: f32, header_height: f32, scale: f32) -> f32 {
+    let (body_top, body_bottom) = body_margins(header_height, scale);
+    let body_height = window_height - header_height - body_top - body_bottom;
+    let below_preview = RIGHT_COLUMN_GAP + FILE_NAME_HEIGHT + RIGHT_COLUMN_GAP + ACTION_BUTTON_HEIGHT;
+    body_height - below_preview
 }
 
 /// The body's top and bottom margins under a header `header` high (`18,10,18,12`): `ArrangeCore` rounds the
@@ -1056,12 +1075,20 @@ impl Render for AfterCaptureWindow {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .gap(px(LEFT_COLUMN_GAP))
-                            .child(self.options_card(&p, window, cx))
+                            .child(self.options_card(&p, window, cx)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(RIGHT_COLUMN_GAP))
+                            .child(self.preview_panel(&p, cx))
                             .child(self.file_name_box(&p, cx))
                             .child(self.buttons(&p, cx)),
-                    )
-                    .child(self.preview_panel(&p, cx)),
+                    ),
             )
             // A `ContextMenu`: a press outside it closes it and goes on to what is under it.
             .when_some(menu, |d, (position, menu)| {
@@ -1323,6 +1350,9 @@ mod tests {
             let content = estimated_worst_case_content_height(also_count, upload_count, line_height);
             let viewport = estimated_options_viewport_height(WINDOW_SIZE.1, header_height, scale);
             assert!(content < viewport, "scale {scale}: content {content} should fit in viewport {viewport}");
+            let preview_height = estimated_preview_height(MIN_SIZE.1, header_height, scale);
+            assert!(preview_height > 300.0, "scale {scale}: preview height {preview_height} should leave ample room at min size");
         }
+        assert_eq!(FOOTER_ACTIONS, [FooterAction::Cancel, FooterAction::Continue]);
     }
 }

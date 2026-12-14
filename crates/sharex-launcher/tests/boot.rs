@@ -3,8 +3,10 @@
 //!
 //! The tests drive the program of the launcher, not the library, so that the whole path is covered: the state
 //! of the slots, the digest of the program and the start of the child.
+//!
+//! The tests point the launcher at a root of their own with the environment, which only a debug build reads.
 
-#![cfg(unix)]
+#![cfg(all(unix, debug_assertions))]
 
 use sharex_launcher::sys::default_slot_root;
 use sharex_updater::manifest::{Artifact, ArtifactKind, Channel, Digest, ManifestFile, ReleaseManifest};

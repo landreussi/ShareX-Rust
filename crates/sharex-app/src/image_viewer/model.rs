@@ -262,6 +262,7 @@ pub fn wheel_notches(delta: gpui::ScrollDelta, lines_per_notch: f32, line_height
     let per_notch = if lines_per_notch > 0.0 { lines_per_notch } else { 1.0 };
     match delta {
         gpui::ScrollDelta::Lines(l) => l.y / per_notch,
+        gpui::ScrollDelta::Pages(p) => p.y,
         gpui::ScrollDelta::Pixels(p) => f32::from(p.y) / line_height.max(1.0) / per_notch,
     }
 }

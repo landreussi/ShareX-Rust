@@ -11,10 +11,6 @@
 //!       Pairs the .png files of both folders by path, and for each screen that differs writes a reference | port |
 //!       difference composite and up to N (default 3) zoomed crops of the largest areas; report.md lists every
 //!       screen. --fail and --max-percent apply to every screen, and a missing screen fails --max-percent.
-//!   parity publish OUT_DIR --pr N [--repo OWNER/NAME] [--remote origin] [--branch parity-assets] [--dry-run]
-//!       Commits report.md and its images under pr-N/ on the assets branch (git plumbing, no force-push) and creates
-//!       or updates one comment on the pull request with `gh`. Refuses a public repository without --allow-public.
-//!       Run it from a clone of the repository.
 //!   parity align REFERENCE.png PORT.png X Y W H [--range N]
 //!       Finds the offset (within N pixels, default 4) at which the region X Y W H of the reference matches the port
 //!       best: a layout shift, such as a toolbar one pixel off.
@@ -22,7 +18,6 @@
 use anyhow::{bail, Context, Result};
 use parity::align::best_shifts;
 use parity::batch::{self, BatchOptions, Outcome};
-use parity::publish;
 use parity::{compare, CompareOptions};
 use std::path::Path;
 use std::process::ExitCode;
@@ -33,7 +28,6 @@ fn main() -> ExitCode {
         Some("compare") => run_compare(&args[1..]),
         Some("align") => run_align(&args[1..]),
         Some("batch") => run_batch(&args[1..]),
-        Some("publish") => run_publish(&args[1..]),
         _ => {
             eprintln!("{}", include_str!("usage.txt"));
             return ExitCode::from(2);
@@ -158,54 +152,6 @@ fn run_batch(args: &[String]) -> Result<ExitCode> {
     }
     println!("report: {}", Path::new(out).join("report.md").display());
     Ok(if failed { ExitCode::from(1) } else { ExitCode::SUCCESS })
-}
-
-fn run_publish(args: &[String]) -> Result<ExitCode> {
-    let (pos, opts) = parse(args, &["pr", "repo", "remote", "branch"], &["dry-run", "allow-public"])?;
-    let [out] = pos.as_slice() else { bail!("publish needs OUT_DIR (the folder batch wrote)") };
-    let get = |name: &str| opts.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
-    let has = |name: &str| opts.iter().any(|(n, _)| n == name);
-    let pr: u64 = get("pr").context("publish needs --pr N")?.parse().context("--pr is a pull request number")?;
-    let remote = get("remote").unwrap_or_else(|| "origin".into());
-    let branch = get("branch").unwrap_or_else(|| "parity-assets".into());
-    let out = Path::new(out);
-    let md = std::fs::read_to_string(out.join("report.md")).with_context(|| format!("reading {}", out.join("report.md").display()))?;
-    let mut files: Vec<(String, std::path::PathBuf)> = vec![("report.md".into(), out.join("report.md"))];
-    for image in publish::linked_images(&md) {
-        // Links spell spaces as %20; the file and its published path keep them.
-        let name = image.replace("%20", " ");
-        let path = out.join(&name);
-        if !path.is_file() {
-            bail!("report.md links {image}, which is not in {}", out.display());
-        }
-        files.push((name, path));
-    }
-    let repo = match get("repo") {
-        Some(r) => r,
-        None => publish::current_repo().context("finding the repository (pass --repo OWNER/NAME)")?,
-    };
-    if !publish::is_private(&repo).context("checking the repository's visibility")? && !has("allow-public") {
-        bail!("{repo} is public, so the screenshots would be public too; pass --allow-public to publish anyway");
-    }
-    let prefix = format!("pr-{pr}");
-    let here = Path::new(".");
-    if has("dry-run") {
-        let preview = out.join("comment.md");
-        std::fs::write(&preview, publish::comment_body(&md, &format!("https://github.com/{repo}/raw/COMMIT/{prefix}")))?;
-        println!("dry run: would commit {} files under {prefix}/ on {remote} {branch} and comment on {repo}#{pr}", files.len());
-        for (path, _) in &files {
-            println!("  {prefix}/{path}");
-        }
-        println!("comment preview: {}", preview.display());
-        return Ok(ExitCode::SUCCESS);
-    }
-    let (commit, _) = publish::commit_assets(here, &remote, &branch, &prefix, &files, &format!("Parity report images for pull request {pr}"))?;
-    publish::push(here, &remote, &commit, &branch)?;
-    let body = out.join("comment.md");
-    std::fs::write(&body, publish::comment_body(&md, &format!("https://github.com/{repo}/raw/{commit}/{prefix}")))?;
-    let url = publish::upsert_comment(&repo, pr, &body)?;
-    println!("pushed {} files to {branch} ({}), comment: {url}", files.len(), &commit[..commit.len().min(10)]);
-    Ok(ExitCode::SUCCESS)
 }
 
 fn run_align(args: &[String]) -> Result<ExitCode> {

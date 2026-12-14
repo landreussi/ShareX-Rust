@@ -5,9 +5,8 @@
 //! which `UploadersConfig.json` keeps as C# ShareX does. Nothing here reads or writes destination instances, routes or
 //! the secret store.
 //!
-//! C# ShareX has its API keys built in. This port has none for the OAuth providers, so a sign-in uses the client ID and
-//! secret the account in `UploadersConfig` already holds, and Disconnect removes the tokens but keeps that client, so
-//! the account can be connected again. Without a client ID the sign-in reports "Authorization failed".
+//! Every sign-in uses ShareX's own client ([`sharex_uploaders::api_keys`], C# `UploaderOAuthClientFactory`), and
+//! Disconnect removes the whole account, as C# does. A build without the keys reports "Authorization failed".
 
 use crate::destination_pages::{self as pages, Step};
 use crate::destination_settings::{DestinationUiState, status_row};
@@ -19,7 +18,7 @@ use sharex_ui::settings::{Card, Row};
 use sharex_uploaders::instance_oauth::{self, PendingCode};
 use sharex_uploaders::legacy_secrets as legacy;
 use sharex_uploaders::oauth::{OAuth2Info, OAuthInfo, OAuthUserInfo};
-use sharex_uploaders::{Job, UploadersConfig, box_storage, file_hosts, image_hosts, imgur, mega, onedrive, shorteners, text_hosts};
+use sharex_uploaders::{Job, UploadersConfig, api_keys, box_storage, file_hosts, image_hosts, imgur, mega, onedrive, shorteners, text_hosts};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -67,6 +66,11 @@ impl CodeProvider {
             Self::Box => config.box_oauth2_info.as_ref(),
             Self::Bitly => config.bitly_oauth2_info.as_ref(),
         }
+    }
+
+    /// ShareX's own client of this provider, if this build has one.
+    fn client(self) -> Option<(String, String)> {
+        api_keys::oauth2_client(self.uploader()).map(|(id, secret)| (id.to_string(), secret.to_string()))
     }
 
     /// The uploader id [`instance_oauth`] knows; bit.ly has its own code exchange.
@@ -136,42 +140,28 @@ impl GoogleProvider {
         config.legacy_secrets.forget_prefix(self.oauth_prefix());
     }
 
-    /// The client of this account, else of another Google account: C# signs all three in with one client.
-    fn client(self, config: &UploadersConfig) -> Option<(String, String)> {
-        [self, Self::Drive, Self::YouTube, Self::CloudStorage].into_iter().find_map(|p| client_of(p.account(config).0))
+    /// ShareX's own Google client, if this build has one: C# signs all three in with it (`CreateGoogle`).
+    fn client(self) -> Option<(String, String)> {
+        api_keys::oauth2_client(self.uploader()).map(|(id, secret)| (id.to_string(), secret.to_string()))
     }
 }
 
-fn client_of(info: Option<&OAuth2Info>) -> Option<(String, String)> {
-    info.filter(|i| !i.client_id.is_empty()).map(|i| (i.client_id.clone(), i.client_secret.clone()))
-}
-
-/// Disconnect: the account without its tokens, with the client it signs in with.
-pub(crate) fn signed_out(info: Option<&OAuth2Info>) -> Option<OAuth2Info> {
-    client_of(info).map(|(id, secret)| OAuth2Info::new(id, secret))
-}
-
-/// Disconnect for an OAuth 1.0a account: the consumer key and secret stay.
-pub(crate) fn signed_out_v1(info: Option<&OAuthInfo>) -> Option<OAuthInfo> {
-    info.filter(|i| !i.consumer_key.is_empty()).map(|i| OAuthInfo::new(i.consumer_key.clone(), i.consumer_secret.clone()))
-}
-
-/// Disconnect for a pasted-code OAuth 2.0 provider: keeps client ID/secret and drops any preserved legacy token blobs.
+/// Disconnect for a pasted-code OAuth 2.0 provider: removes the account (`setInfo(null)`) and drops any preserved
+/// legacy token blobs.
 pub(crate) fn disconnect_code(provider: CodeProvider, config: &mut UploadersConfig) {
-    let account = provider.account(config);
-    *account = signed_out(account.as_ref());
+    *provider.account(config) = None;
     config.legacy_secrets.forget_prefix(provider.oauth_prefix());
 }
 
-/// Disconnect for a Google loopback OAuth 2.0 provider: keeps client ID/secret and drops any preserved legacy token blobs.
+/// Disconnect for a Google loopback OAuth 2.0 provider: removes the account and its user (`setAccount(null, null)`)
+/// and drops any preserved legacy token blobs.
 pub(crate) fn disconnect_google(provider: GoogleProvider, config: &mut UploadersConfig) {
-    let info = signed_out(provider.account(config).0);
-    provider.set_account(config, info, None);
+    provider.set_account(config, None, None);
 }
 
-/// Disconnect for Flickr OAuth 1.0a: keeps consumer key/secret and drops any preserved legacy token blobs.
+/// Disconnect for Flickr OAuth 1.0a: removes the account and drops any preserved legacy token blobs.
 pub(crate) fn disconnect_flickr(config: &mut UploadersConfig) {
-    config.flickr_oauth_info = signed_out_v1(config.flickr_oauth_info.as_ref());
+    config.flickr_oauth_info = None;
     config.legacy_secrets.forget_prefix("/FlickrOAuthInfo/");
 }
 
@@ -388,15 +378,14 @@ pub(crate) fn card(page: &'static str, ui: &Entity<DestinationUiState>, config: 
         "google-drive" => google_card(page, GoogleProvider::Drive, ui),
         "youtube" => google_card(page, GoogleProvider::YouTube, ui),
         "google-cloud-storage" => google_card(page, GoogleProvider::CloudStorage, ui),
-        "flickr" => oauth1_card(page, false, ui),
-        "photobucket" => oauth1_card(page, true, ui),
+        "flickr" => flickr_card(page, ui),
         "mega" => mega_card(page, ui),
         "imageshack" => imageshack_card(page, ui),
         "pastebin" => pastebin_card(page, ui),
         "paste-ee" => Card::new(
             tr(s::DestinationSettings_Account),
             vec![Row::buttons(vec![open_button(s::DestinationSettings_Get_user_key, |_| {
-                Some(format!("https://paste.ee/account/api/authorize/{}", option_env!("SHAREX_PASTE_EE_KEY").unwrap_or("")))
+                Some(format!("https://paste.ee/account/api/authorize/{}", api_keys::PASTE_EE_KEY))
             })])],
         ),
         "puush" => key_login_card(page, "puush", vec![Step::Key("PuushAPIKey")], ui),
@@ -432,9 +421,14 @@ fn code_card(page: &'static str, provider: CodeProvider, ui: &Entity<Destination
     )
 }
 
-/// The pending sign-in of a pasted-code provider and the page to open, from the client the account holds.
-pub(crate) fn begin_code(provider: CodeProvider, config: &UploadersConfig) -> Result<(Pending, String), String> {
-    let client = client_of(provider.account_ref(config)).ok_or_else(|| tr(s::DestinationSettings_Authorization_failed).to_string())?;
+/// The pending sign-in of a pasted-code provider and the page to open, with ShareX's own client (`createInfo()`).
+pub(crate) fn begin_code(provider: CodeProvider) -> Result<(Pending, String), String> {
+    begin_code_with(provider, provider.client())
+}
+
+/// [`begin_code`] with the given client; `None` reports "Authorization failed".
+pub(crate) fn begin_code_with(provider: CodeProvider, client: Option<(String, String)>) -> Result<(Pending, String), String> {
+    let client = client.ok_or_else(|| tr(s::DestinationSettings_Authorization_failed).to_string())?;
     if provider == CodeProvider::Bitly {
         let url = shorteners::bitly_authorization_url(&client.0);
         return Ok((Pending::Bitly(OAuth2Info::new(client.0, client.1)), url));
@@ -446,7 +440,7 @@ pub(crate) fn begin_code(provider: CodeProvider, config: &UploadersConfig) -> Re
 }
 
 fn open_code_page(ui: &Entity<DestinationUiState>, page: &'static str, provider: CodeProvider, cx: &mut App) {
-    match begin_code(provider, &AppState::get(cx).uploaders) {
+    match begin_code(provider) {
         Ok((pending, url)) => {
             ui.update(cx, |ui, _| {
                 ui.restart(page);
@@ -559,7 +553,7 @@ fn google_card(page: &'static str, provider: GoogleProvider, ui: &Entity<Destina
 }
 
 fn connect_google(ui: &Entity<DestinationUiState>, page: &'static str, provider: GoogleProvider, cx: &mut App) {
-    let client = provider.client(&AppState::get(cx).uploaders);
+    let client = provider.client();
     let (Some(client), Some(oauth)) = (client, instance_oauth::oauth2_client_config_for(provider.uploader())) else {
         return report(ui, page, tr(s::DestinationSettings_Authorization_failed), Some(false), cx);
     };
@@ -613,38 +607,12 @@ fn connect_google(ui: &Entity<DestinationUiState>, page: &'static str, provider:
     *waiting.borrow_mut() = Some(window);
 }
 
-/// Photobucket Disconnect drops the entire OAuth info (including `consumer_secret`) and account info because the
-/// legacy Photobucket service is permanently unavailable over HTTPS.
-pub(crate) fn disconnect_photobucket(config: &mut UploadersConfig) {
-    config.photobucket_oauth_info = None;
-    config.photobucket_account_info = None;
-    config.legacy_secrets.forget_prefix("/PhotobucketOAuthInfo/");
-}
-
-/// Flickr and Photobucket (OAuth 1.0a). Photobucket's old API does not answer on HTTPS, so that page
-/// explains that and only offers Disconnect.
-fn oauth1_card(page: &'static str, photobucket: bool, ui: &Entity<DestinationUiState>) -> Card {
+/// Flickr (OAuth 1.0a, `FlickrOAuth`).
+fn flickr_card(page: &'static str, ui: &Entity<DestinationUiState>) -> Card {
     let status = status_row(ui, page, s::DestinationSettings_Status, move |cx| {
-        let config = &AppState::get(cx).uploaders;
-        let info = if photobucket { &config.photobucket_oauth_info } else { &config.flickr_oauth_info };
-        let connected = info.as_ref().is_some_and(OAuthInfo::is_authorized);
+        let connected = AppState::get(cx).uploaders.flickr_oauth_info.as_ref().is_some_and(OAuthInfo::is_authorized);
         (connected_text(connected).into(), Some(connected))
     });
-    if photobucket {
-        let clear = ui.clone();
-        return Card::new(
-            tr(s::DestinationSettings_Account),
-            vec![
-                status,
-                Row::hint(image_hosts::PHOTOBUCKET_UNAVAILABLE),
-                Row::buttons(vec![button(s::DestinationSettings_Disconnect, move |cx| {
-                    disconnect_photobucket(&mut AppState::get_mut(cx).uploaders);
-                    clear.update(cx, |ui, _| ui.forget(page));
-                    cx.refresh_windows();
-                })]),
-            ],
-        );
-    }
     let (open, complete, clear) = (ui.clone(), ui.clone(), ui.clone());
     Card::new(
         tr(s::DestinationSettings_Account),
@@ -665,8 +633,8 @@ fn oauth1_card(page: &'static str, photobucket: bool, ui: &Entity<DestinationUiS
 }
 
 fn open_oauth1_page(ui: &Entity<DestinationUiState>, page: &'static str, cx: &mut App) {
-    let config = &AppState::get(cx).uploaders;
-    let Some(mut info) = signed_out_v1(config.flickr_oauth_info.as_ref()) else {
+    // `UploaderOAuthClientFactory.CreateFlickr`.
+    let Some(mut info) = api_keys::oauth1_info("Flickr") else {
         return report(ui, page, tr(s::DestinationSettings_Authorization_failed), Some(false), cx);
     };
     let pending = ui.clone();
@@ -889,7 +857,7 @@ fn pastebin_card(page: &'static str, ui: &Entity<DestinationUiState>) -> Card {
                         cx,
                         move |job| {
                             let mut errors = Vec::new();
-                            let key = option_env!("SHAREX_PASTEBIN_KEY").unwrap_or("");
+                            let key = api_keys::PASTEBIN_KEY;
                             let ok = text_hosts::pastebin_login(&job, &mut errors, key, &mut settings);
                             if ok { Ok(settings.user_key) } else { Err(errors) }
                         },

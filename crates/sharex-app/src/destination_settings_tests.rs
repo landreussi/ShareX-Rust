@@ -413,7 +413,7 @@ fn persist_refreshed_oauth_handles_rotation_disconnect_relogin_and_concurrent_ed
     assert!(!persist_refreshed_oauth(&mut unchanged, &initial, initial.clone()));
     assert_eq!(unchanged.as_ref().and_then(|i| i.token.as_ref()), initial.as_ref());
 
-    // 3. Disconnected while request was in flight (`signed_out` leaves `Some(OAuth2Info { token: None, .. })`) -> does not resurrect.
+    // 3. Disconnected while request was in flight (an account without a token, or none) -> does not resurrect.
     let mut disconnected = Some(OAuth2Info::new("cid", "csec"));
     assert!(!persist_refreshed_oauth(&mut disconnected, &initial, rotated.clone()));
     assert!(disconnected.as_ref().unwrap().token.is_none());

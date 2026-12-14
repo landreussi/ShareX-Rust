@@ -51,11 +51,15 @@ pub struct Launch {
 
 /// The root of the slots.
 ///
-/// The environment wins: a test and an install that keeps the slots somewhere else both point it. On Linux an
-/// install under ~.local~ keeps the slots in the data folder of the user, so that the launcher may be replaced
-// without the slots. Everywhere else the slots are next to the launcher.
+/// In a debug build the environment wins, so that the tests may point it at a folder of their own. A release build
+/// does not read it: the slots of a release are where the launcher puts them, and a variable that something else
+/// set must not send the launcher to a folder of programs it never wrote. On Linux an install under ~.local~ keeps
+/// the slots in the data folder of the user, so that the launcher may be replaced without the slots. Everywhere
+/// else the slots are next to the launcher.
 pub fn slot_root(launcher: &Path) -> PathBuf {
-    if let Some(root) = std::env::var_os(SLOT_ROOT_ENV).filter(|value| !value.is_empty()) {
+    if cfg!(debug_assertions)
+        && let Some(root) = std::env::var_os(SLOT_ROOT_ENV).filter(|value| !value.is_empty())
+    {
         return PathBuf::from(root);
     }
     if let Some(root) = sys::default_slot_root(launcher) {
@@ -114,6 +118,10 @@ pub fn launch(root: &Path, launcher: &Path, arguments: &[String]) -> Result<Laun
         }
     };
     let executable = store.verify_executable_at(slot, exe_rel_path.as_deref(), &expected)?;
+    // A digest only says that the program did not change since it was recorded, and the first start of a root
+    // records whatever is there. On Windows a launcher that carries a signature therefore also asks that the
+    // program be signed by the same publisher as itself.
+    sys::check_signed_like_launcher(launcher, &executable)?;
 
     // The program is started in the folder of its executable (the slot root or nested app folder), with the
     // launcher as its anchor.
@@ -194,7 +202,12 @@ mod tests {
         unsafe {
             std::env::set_var(SLOT_ROOT_ENV, "/tmp/sharex-slots");
         }
-        assert_eq!(slot_root(launcher), PathBuf::from("/tmp/sharex-slots"));
+        // Only a debug build reads the environment; a release build keeps the slots where it puts them.
+        if cfg!(debug_assertions) {
+            assert_eq!(slot_root(launcher), PathBuf::from("/tmp/sharex-slots"));
+        } else {
+            assert_eq!(slot_root(launcher), PathBuf::from("/opt/sharex"));
+        }
 
         unsafe {
             std::env::remove_var(SLOT_ROOT_ENV);

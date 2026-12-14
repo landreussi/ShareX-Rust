@@ -42,7 +42,7 @@ fn populated_config() -> UploadersConfig {
     config
 }
 
-/// Every editor path shown anywhere in Destination settings (all 48 pages + account lists + custom account/S3 cards).
+/// Every editor path shown anywhere in Destination settings (all 47 pages + account lists + custom account/S3 cards).
 fn all_editor_paths() -> Vec<Vec<Step>> {
     let mut paths = Vec::new();
     for category in pages::CATEGORIES {

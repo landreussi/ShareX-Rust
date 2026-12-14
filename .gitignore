@@ -36,6 +36,7 @@ rustc-ice-*.txt
 # ShareX
 Output/
 APIKeysLocal.cs
+APIKeysLocal.env
 ResXManager.config.xml
 .claude/skills
 

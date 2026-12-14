@@ -64,7 +64,7 @@ const OAUTH2_KEYS: &[&str] = &[
     "YouTubeOAuth2Info",
     "GoogleCloudStorageOAuth2Info",
 ];
-const OAUTH1_KEYS: &[&str] = &["FlickrOAuthInfo", "PhotobucketOAuthInfo"];
+const OAUTH1_KEYS: &[&str] = &["FlickrOAuthInfo"];
 
 /// The `UploadersConfig` OAuth account keys an uploader signs in with.
 pub fn oauth_keys_for(uploader: &str) -> &'static [&'static str] {
@@ -78,7 +78,6 @@ pub fn oauth_keys_for(uploader: &str) -> &'static [&'static str] {
         "YouTube" => &["YouTubeOAuth2Info"],
         "GoogleCloudStorage" => &["GoogleCloudStorageOAuth2Info"],
         "Flickr" => &["FlickrOAuthInfo"],
-        "Photobucket" => &["PhotobucketOAuthInfo"],
         _ => &[],
     }
 }
@@ -123,7 +122,6 @@ fn oauth2_ref<'a>(cfg: &'a UploadersConfig, key: &str) -> Option<&'a Option<OAut
 fn oauth1_slot<'a>(cfg: &'a mut UploadersConfig, key: &str) -> Option<&'a mut Option<OAuthInfo>> {
     Some(match key {
         "FlickrOAuthInfo" => &mut cfg.flickr_oauth_info,
-        "PhotobucketOAuthInfo" => &mut cfg.photobucket_oauth_info,
         _ => return None,
     })
 }
@@ -131,7 +129,6 @@ fn oauth1_slot<'a>(cfg: &'a mut UploadersConfig, key: &str) -> Option<&'a mut Op
 pub(crate) fn oauth1_ref<'a>(cfg: &'a UploadersConfig, key: &str) -> Option<&'a Option<OAuthInfo>> {
     Some(match key {
         "FlickrOAuthInfo" => &cfg.flickr_oauth_info,
-        "PhotobucketOAuthInfo" => &cfg.photobucket_oauth_info,
         _ => return None,
     })
 }

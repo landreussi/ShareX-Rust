@@ -18,10 +18,10 @@
 
 use futures_channel::oneshot;
 use gpui::{
-    Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
+    Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, ClipboardItem,
     ClipboardReadError, CursorStyle, ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu,
     PathPromptOptions, Platform, PlatformDisplay, PlatformGestures, PlatformInfo, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, ScreenCaptureSource, SystemNotification,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, SystemNotification,
     SystemNotificationResponse, Task, ThermalState, WindowAppearance, WindowButtonLayout, WindowParams,
     WindowingRequest,
 };
@@ -44,7 +44,7 @@ struct PlacingPlatform {
 
 impl Platform for PlacingPlatform {
     fn open_window(&self, handle: AnyWindowHandle, options: WindowParams) -> anyhow::Result<Box<dyn PlatformWindow>> {
-        let bounds = options.bounds;
+        let bounds = options.window_bounds.get_bounds();
         let (resizable, minimizable) = (options.is_resizable, options.is_minimizable);
         // A pop-up (a menu, a tooltip) has no frame and no taskbar entry to show an icon in.
         let iconed = !matches!(options.kind, gpui::WindowKind::PopUp);
@@ -74,9 +74,6 @@ impl Platform for PlacingPlatform {
 
     fn platform_info(&self) -> PlatformInfo {
         self.inner.platform_info()
-    }
-    fn background_executor(&self) -> BackgroundExecutor {
-        self.inner.background_executor()
     }
     fn foreground_executor(&self) -> ForegroundExecutor {
         self.inner.foreground_executor()
@@ -128,12 +125,6 @@ impl Platform for PlacingPlatform {
     }
     fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
         self.inner.window_stack()
-    }
-    fn is_screen_capture_supported(&self) -> bool {
-        self.inner.is_screen_capture_supported()
-    }
-    fn screen_capture_sources(&self) -> oneshot::Receiver<anyhow::Result<Vec<Rc<dyn ScreenCaptureSource>>>> {
-        self.inner.screen_capture_sources()
     }
     fn window_appearance(&self) -> WindowAppearance {
         self.inner.window_appearance()

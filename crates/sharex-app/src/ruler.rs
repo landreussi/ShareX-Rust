@@ -233,7 +233,7 @@ impl RulerOverlay {
     fn on_scroll(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let dy = match e.delta {
             ScrollDelta::Pixels(p) => f32::from(p.y),
-            ScrollDelta::Lines(l) => l.y,
+            ScrollDelta::Lines(l) | ScrollDelta::Pages(l) => l.y,
         };
         let Some(p) = self.to_screen(window, e.position) else { return };
         if dy == 0.0 {

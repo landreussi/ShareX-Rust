@@ -116,9 +116,23 @@ pub fn parse_video_info(path: &Path, output: &str) -> Option<VideoInfo> {
     Some(info)
 }
 
+/// `ffmpeg -i <video>`, which reports what the video holds.
+fn info_command(ffmpeg: &Path, video: &Path) -> std::process::Command {
+    let mut command = crate::sys::background_command(ffmpeg);
+    command.args(crate::FFMPEG_LOCAL_INPUT).arg("-i").arg(video);
+    command
+}
+
+/// `ffmpeg` writing the frame at `t` seconds of `video` to the image `path`.
+fn frame_command(ffmpeg: &Path, video: &Path, t: u64, path: &Path) -> std::process::Command {
+    let mut command = crate::sys::background_command(ffmpeg);
+    command.args(crate::FFMPEG_LOCAL_INPUT).args(["-ss", &t.to_string(), "-i"]).arg(video).args(["-f", "image2", "-vframes", "1", "-y"]).arg(path);
+    command
+}
+
 /// Runs `ffmpeg -i <video>` and reads its report.
 pub fn video_info(ffmpeg: &Path, video: &Path) -> Option<VideoInfo> {
-    let output = crate::sys::background_command(ffmpeg).arg("-i").arg(video).output().ok()?;
+    let output = info_command(ffmpeg, video).output().ok()?;
     let text = String::from_utf8_lossy(&output.stderr);
     parse_video_info(video, &text)
 }
@@ -259,11 +273,7 @@ pub fn take_thumbnails(
     let mut frames = Vec::new();
     for (i, t) in frame_times(info.duration, options.count, options.random_frame, clock_rng()).into_iter().enumerate() {
         let path = folder.join(format!("{stem}-{t}.{}", options.extension));
-        let mut child = crate::sys::background_command(ffmpeg)
-            .args(["-ss", &t.to_string(), "-i"])
-            .arg(video)
-            .args(["-f", "image2", "-vframes", "1", "-y"])
-            .arg(&path)
+        let mut child = frame_command(ffmpeg, video, t, &path)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -427,6 +437,16 @@ mod tests {
   Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1920x1080 [SAR 1:1 DAR 16:9], 2400 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)
   Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 128 kb/s (default)
 At least one output file must be specified";
+
+    #[test]
+    fn ffmpeg_reads_only_local_files_for_the_video() {
+        let args = |c: std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+        assert_eq!(args(info_command(Path::new("ffmpeg"), Path::new("in.mp4"))), "-protocol_whitelist file,pipe -i in.mp4");
+        assert_eq!(
+            args(frame_command(Path::new("ffmpeg"), Path::new("in.mp4"), 12, Path::new("in-12.jpg"))),
+            "-protocol_whitelist file,pipe -ss 12 -i in.mp4 -f image2 -vframes 1 -y in-12.jpg"
+        );
+    }
 
     #[test]
     fn reads_ffmpeg_reports() {

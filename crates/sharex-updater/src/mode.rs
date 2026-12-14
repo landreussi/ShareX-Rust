@@ -181,6 +181,15 @@ fn detect_windows(context: &InstallContext) -> InstallMode {
             installer_dir: local.join("ShareX").join("updates"),
         };
     }
+    // A folder other users may write, such as one at the top of a second drive, would be refused as a slot root
+    // every time an update is staged. The install is only told about instead: the release page is the safe answer.
+    if let Some(folder) = &folder
+        && shared(folder)
+    {
+        return InstallMode::NotifyOnly {
+            reason: format!("the folder {} of the program may be written by other users", folder.display()),
+        };
+    }
     InstallMode::AbSlot {
         root: folder.unwrap_or_default(),
     }
@@ -265,6 +274,13 @@ fn bundle_of(path: &Path) -> Option<PathBuf> {
 /// Whether the user may write in the folder.
 fn writable(folder: &Path) -> bool {
     sys::is_writable_dir(folder).unwrap_or(false) && !sys::is_read_only_mount(folder)
+}
+
+/// Whether somebody else than the user (and the system) may write in the folder, or owns it.
+///
+/// These are the rules of the slot root; a folder whose owner or access cannot be read counts as shared.
+fn shared(folder: &Path) -> bool {
+    sys::is_world_writable(folder).unwrap_or(true) || !sys::is_owned_by_user(folder).unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -368,6 +384,40 @@ mod tests {
         };
         let mode = detect(&context);
         assert_eq!(mode, InstallMode::AbSlot { root: folder });
+    }
+
+    #[test]
+    fn a_program_of_windows_in_a_folder_other_users_may_write_is_only_reported() {
+        let folder = temp_dir("shared");
+        // Everybody is let in: with the mode of the folder on Unix, with an entry for Everyone on Windows.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).expect("the mode is set");
+        }
+        #[cfg(windows)]
+        {
+            let windows = std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            let status = std::process::Command::new(windows.join("System32").join("icacls.exe"))
+                .arg(&folder)
+                .args(["/grant", "*S-1-1-0:(OI)(CI)M"])
+                .stdout(std::process::Stdio::null())
+                .status()
+                .expect("icacls runs");
+            assert!(status.success());
+        }
+        let context = InstallContext {
+            os: "windows".to_string(),
+            exe_path: folder.join("sharex.exe"),
+            program_files: Some(PathBuf::from("C:/Program Files")),
+            local_app_data: Some(PathBuf::from("C:/Users/user/AppData/Local")),
+            ..InstallContext::default()
+        };
+        let mode = detect(&context);
+        assert!(matches!(mode, InstallMode::NotifyOnly { .. }), "{mode:?}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

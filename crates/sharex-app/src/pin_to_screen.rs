@@ -518,7 +518,7 @@ impl PinnedImage {
         }
         let dy = match e.delta {
             ScrollDelta::Pixels(p) => f32::from(p.y),
-            ScrollDelta::Lines(l) => l.y,
+            ScrollDelta::Lines(l) | ScrollDelta::Pages(l) => l.y,
         };
         let direction = if dy > 0.0 { 1 } else if dy < 0.0 { -1 } else { return };
         let m = e.modifiers;

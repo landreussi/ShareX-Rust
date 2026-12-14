@@ -106,7 +106,7 @@ pub fn close_without_animation(window: &Window) -> bool {
 pub fn activate_with_token(window: &Window, token: &str) -> bool {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
-        super::linux_drop::drop_window(window).is_some_and(|target| gpui_linux::window_activation::activate(target, token))
+        super::linux_drop::drop_window(window).is_some_and(|target| gpui_platform_linux::window_activation::activate(target, token))
     }
     #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     {

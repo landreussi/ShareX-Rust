@@ -26,6 +26,23 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-# Starting the installer of a release (ShellExecuteExW). The version is the one already in Cargo.lock through
-# sharex-app and sharex-native-messaging-host, so it adds no new packages.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Starting the installer of a release (ShellExecuteExW) from a handle that keeps it locked in System32, reading the
+# owner and the access list of the slot root (GetNamedSecurityInfoW), and reading who signed a program
+# (WinVerifyTrust). The version is the one already in Cargo.lock through sharex-app and sharex-native-messaging-host,
+# so it adds no new packages.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

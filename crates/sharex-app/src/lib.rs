@@ -420,6 +420,33 @@ pub fn custom_uploader_destinations_text(dest: CustomUploaderDestinationType) ->
     (!list.is_empty()).then(|| list.join("/"))
 }
 
+/// The uploader as `TaskHelpers.ImportCustomUploader`'s question names it: its name (`ToString`) followed by the host
+/// its requests go to, as in `My uploader (upload.example.com)`. The name is the file's own and says nothing about
+/// where uploads go, so the host is what tells the user that. It is left out when the name is the host already, or
+/// was made from the request URL, and when the request URL has no host. A host that is a `{...}` template is shown as
+/// it is written.
+pub fn custom_uploader_import_label(item: &CustomUploaderItem) -> String {
+    let name = item.display_name();
+    let host = request_url_host(&item.request_url);
+    if item.name.is_empty() || host.is_empty() || name.eq_ignore_ascii_case(&host) {
+        name
+    } else {
+        format!("{name} ({host})")
+    }
+}
+
+/// The host (with its port) of a custom uploader's request URL, without a user name or password, or empty when the
+/// URL has none. A URL without a scheme is taken as starting with its host. Control and text direction characters
+/// are dropped, so the host shows as the characters it is made of.
+fn request_url_host(url: &str) -> String {
+    let url = url.trim();
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let is_hidden = |c: char| c.is_control() || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    host.chars().filter(|&c| !is_hidden(c)).collect::<String>().trim().to_string()
+}
+
 /// `TaskHelpers.ImportCustomUploader`: reads a `.sxcu` file and asks first, as ShareX does: "add it?" for an uploader
 /// with no destination type, else "set it as the active custom uploader for images/texts/...?" (Yes adds and
 /// activates it, No only adds it, Cancel does nothing). A file that can't be read shows the error.
@@ -434,7 +461,7 @@ pub fn import_custom_uploader(path: &Path, cx: &mut App) {
             return;
         }
     };
-    let name = item.display_name();
+    let name = custom_uploader_import_label(&item);
     let destinations = custom_uploader_destinations_text(item.destination_type);
     let (text, buttons) = match &destinations {
         None => (tr(m::TaskHelpers_AddCustomUploaderConfirmation).replace("{0}", &name), Buttons::YesNo),
@@ -627,6 +654,39 @@ fn dispatch_native_messaging_input(input: NativeMessagingInput, task: TaskSettin
     }
 }
 
+/// The start of the name of the file the browser host writes each message to
+/// (`sharex-native-messaging-<pid>-<time in hex>-<attempt>.json` in the temp folder, `create_unique` in
+/// `sharex-native-messaging-host/src/host.rs`). The host is a small executable with no dependencies, so the two keep
+/// this name each on their own: a change to one is a change to both.
+const HOST_MESSAGE_FILE_PREFIX: &str = "sharex-native-messaging-";
+
+/// Whether `path` is a message file the browser host wrote: named as the host names it, directly in `temp_dir`. Only
+/// such a file is deleted once read, so `-NativeMessagingInput` given any other path (by hand, or by another program
+/// that starts ShareX) reads it and leaves it where it is.
+fn is_host_message_file(path: &Path, temp_dir: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    let Some(parts) = name.strip_prefix(HOST_MESSAGE_FILE_PREFIX).and_then(|rest| rest.strip_suffix(".json")) else {
+        return false;
+    };
+    let parts: Vec<&str> = parts.split('-').collect();
+    let named_by_host = match parts.as_slice() {
+        [pid, time, attempt] => {
+            let digits = |s: &str, radix: u32| !s.is_empty() && s.chars().all(|c| c.is_digit(radix));
+            digits(pid, 10) && digits(time, 16) && digits(attempt, 10)
+        }
+        _ => false,
+    };
+    if !named_by_host {
+        return false;
+    }
+    // Compared once both are resolved, so a `..`, a link or a short (8.3) name in either path doesn't tell them apart.
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    match (std::fs::canonicalize(parent), std::fs::canonicalize(temp_dir)) {
+        (Ok(parent), Ok(temp)) => parent == temp,
+        _ => false,
+    }
+}
+
 fn check_native_messaging_input(cmd: &CliCommand, task: TaskSettings, cx: &mut App) -> bool {
     if !cmd.check_command("NativeMessagingInput") {
         return false;
@@ -634,7 +694,9 @@ fn check_native_messaging_input(cmd: &CliCommand, task: TaskSettings, cx: &mut A
     if let Some(raw) = cmd.parameter.as_deref().filter(|s| has_extension_ignore_case(s, "json")) {
         if let Some(path) = resolve_cli_file_path(raw) {
             let content = std::fs::read_to_string(&path);
-            let _ = std::fs::remove_file(&path);
+            if is_host_message_file(&path, &std::env::temp_dir()) {
+                let _ = std::fs::remove_file(&path);
+            }
             match content.map_err(anyhow::Error::from).and_then(|s| NativeMessagingInput::from_json(&s)) {
                 Ok(input) => dispatch_native_messaging_input(input, task, cx),
                 Err(e) => log::error!("reading native messaging input {} failed: {e:#}", path.display()),
@@ -1441,6 +1503,31 @@ Do you want to abort the active screen recording?");
     }
 
     #[test]
+    fn the_import_question_names_the_upload_host() {
+        let label = |name: &str, request_url: &str| {
+            custom_uploader_import_label(&CustomUploaderItem { name: name.into(), request_url: request_url.into(), ..Default::default() })
+        };
+        assert_eq!(label("My uploader", "https://upload.example.com/api/upload?key=1"), "My uploader (upload.example.com)");
+        assert_eq!(label("My uploader", "https://user:secret@upload.example.com:8443/"), "My uploader (upload.example.com:8443)");
+        assert_eq!(label("My uploader", "upload.example.com/api"), "My uploader (upload.example.com)");
+        // A templated host is shown as it is written.
+        assert_eq!(label("My uploader", "https://{json:servers[0]}.example.com/upload"), "My uploader ({json:servers[0]}.example.com)");
+        // The name already is the host.
+        assert_eq!(label("Upload.Example.com", "https://upload.example.com/"), "Upload.Example.com");
+        // A name that only looks like a host still gets the real one.
+        assert_eq!(label("example.com", "https://example.co/"), "example.com (example.co)");
+        // No name: the name is made from the URL already (`ToString`).
+        assert_eq!(label("", "https://www.example.com/upload"), "example.com");
+        assert_eq!(label("", ""), "Name");
+        // No host to show.
+        assert_eq!(label("My uploader", ""), "My uploader");
+        assert_eq!(label("My uploader", "https:///upload"), "My uploader");
+        assert_eq!(label("My uploader", "  {input}  "), "My uploader ({input})");
+        // Characters that would hide or reorder the host are dropped.
+        assert_eq!(label("My uploader", "https://exa\u{202E}mple.com\r\n/"), "My uploader (example.com)");
+    }
+
+    #[test]
     fn the_import_question_names_the_destinations() {
         use CustomUploaderDestinationType as D;
         assert_eq!(custom_uploader_destinations_text(D::ImageUploader), Some("images".into()));
@@ -1467,6 +1554,32 @@ Do you want to abort the active screen recording?");
         assert_eq!(job("{}"), None);
         // The host's file starts with a byte order mark.
         assert_eq!(job("\u{feff}{\"Action\":4,\"Text\":\"x\"}"), Some(J::UploadText("x".into())));
+    }
+
+    #[test]
+    fn only_the_browser_hosts_own_message_files_are_deleted() {
+        let temp = temp_dir("native-messaging");
+        let other = temp_dir("native-messaging-other");
+        let host_file = |dir: &Path, name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "{}").unwrap();
+            path
+        };
+        assert!(is_host_message_file(&host_file(&temp, "sharex-native-messaging-4242-18a2b3c4d5e6f-0.json"), &temp));
+        assert!(is_host_message_file(&host_file(&temp, "sharex-native-messaging-1-0-99.json"), &temp));
+        // The same file reached through `..` is still the temp folder's.
+        assert!(is_host_message_file(&other.join("..").join(temp.file_name().unwrap()).join("sharex-native-messaging-1-0-99.json"), &temp));
+        // The host's name in another folder, or in a folder below the temp folder.
+        assert!(!is_host_message_file(&host_file(&other, "sharex-native-messaging-4242-18a2b3c4d5e6f-0.json"), &temp));
+        let below = temp.join("below");
+        std::fs::create_dir_all(&below).unwrap();
+        assert!(!is_host_message_file(&host_file(&below, "sharex-native-messaging-1-0-0.json"), &temp));
+        // Other names in the temp folder.
+        for name in ["input.json", "sharex-native-messaging-.json", "sharex-native-messaging-1-0.json", "sharex-native-messaging-1-xyz-0.json", "sharex-native-messaging-1-0-0-0.json", "sharex-native-messaging-1-0-0.json.json", "sharex-native-messaging-1-0-0.txt"] {
+            assert!(!is_host_message_file(&host_file(&temp, name), &temp), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&temp);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     #[test]

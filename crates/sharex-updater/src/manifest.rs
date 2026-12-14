@@ -353,18 +353,9 @@ pub struct InstallRequest {
 /// is never installed without the user asking for it, an older version is never installed over a newer one, and a
 /// manifest that was already taken (or an older one) is never taken again.
 pub fn check_installable(manifest: &ReleaseManifest, local: &LocalState, request: &InstallRequest) -> Result<()> {
-    match manifest.channel {
-        Channel::Prerelease => {
-            if request.channel != Channel::Prerelease {
-                return Err(UpdaterError::Channel("a pre-release is not for the stable channel".into()));
-            }
-            if !request.explicit {
-                return Err(UpdaterError::Channel("a pre-release is installed only when the user asks for it".into()));
-            }
-        }
-        Channel::Stable => {
-            // A stable release is offered on both channels: someone who follows the pre-releases may take it.
-        }
+    check_channel(manifest, request.channel)?;
+    if manifest.channel == Channel::Prerelease && !request.explicit {
+        return Err(UpdaterError::Channel("a pre-release is installed only when the user asks for it".into()));
     }
 
     let Some(new_version) = Version::parse(&manifest.version) else {
@@ -373,13 +364,7 @@ pub fn check_installable(manifest: &ReleaseManifest, local: &LocalState, request
     let Some(current) = Version::parse(&local.current_version) else {
         return Err(UpdaterError::Manifest(format!("the running version is {:?}", local.current_version)));
     };
-    // A version that failed to start twice is not offered again, whatever the manifest says about it.
-    if local.failed_versions.iter().any(|failed| failed == &manifest.version) {
-        return Err(UpdaterError::Downgrade(format!(
-            "the version {} failed to start and is not offered again",
-            manifest.version
-        )));
-    }
+    check_not_failed(manifest, &local.failed_versions)?;
     if new_version <= current {
         return Err(UpdaterError::Downgrade(format!(
             "{} is not newer than the running {current}",
@@ -390,6 +375,31 @@ pub fn check_installable(manifest: &ReleaseManifest, local: &LocalState, request
         return Err(UpdaterError::Downgrade(format!(
             "the manifest number {} is not newer than the last one ({})",
             manifest.seq, local.last_seq
+        )));
+    }
+    Ok(())
+}
+
+/// Whether the release is for the channel the user follows.
+///
+/// The channel is the one the signed manifest names, not the flag of the release page: the page is written by
+/// whoever made the release. A stable release is offered on both channels, since someone who follows the
+/// pre-releases may take it; a pre-release only on the pre-release channel.
+pub fn check_channel(manifest: &ReleaseManifest, channel: Channel) -> Result<()> {
+    if manifest.channel == Channel::Prerelease && channel != Channel::Prerelease {
+        return Err(UpdaterError::Channel("a pre-release is not for the stable channel".into()));
+    }
+    Ok(())
+}
+
+/// Whether the version of the release is on the skiplist of the slots.
+///
+/// A version that failed to start twice is not offered again, whatever the manifest says about it.
+pub fn check_not_failed(manifest: &ReleaseManifest, failed_versions: &[String]) -> Result<()> {
+    if failed_versions.iter().any(|failed| failed == &manifest.version) {
+        return Err(UpdaterError::Downgrade(format!(
+            "the version {} failed to start and is not offered again",
+            manifest.version
         )));
     }
     Ok(())

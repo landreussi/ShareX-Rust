@@ -12,6 +12,8 @@ mod host;
 mod sys;
 
 fn main() {
+    // First, before anything loads a DLL: on Windows only System32 and the executable's folder are searched.
+    sys::restrict_dll_search_path();
     if std::env::args_os().len() <= 1 {
         sys::show_message(host::ABOUT_TEXT, host::ABOUT_TITLE, sys::Icon::Information);
         return;

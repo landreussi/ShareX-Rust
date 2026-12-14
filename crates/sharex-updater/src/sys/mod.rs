@@ -29,6 +29,7 @@ mod platform {
 pub use platform::*;
 
 use crate::error::{Result, UpdaterError};
+use crate::manifest::Digest;
 use std::path::{Path, PathBuf};
 
 /// The mode of a folder only the user may enter: the slot root.
@@ -298,12 +299,53 @@ pub fn remove_dir_all(path: &Path) -> Result<()> {
     std::fs::remove_dir_all(path).map_err(|error| UpdaterError::Io(format!("removing {}: {error}", path.display())))
 }
 
-/// Starts the installer of a release with the switches that keep it quiet.
+/// Starts the installer of a release with the switches that keep it quiet, when its bytes are the ones expected.
 ///
 /// The path of the installer is absolute, so that the installer of another program in the folder of the programs
-/// is never the one that runs.
-pub fn launch_installer(path: &Path) -> Result<()> {
-    platform::launch_installer(path)
+/// is never the one that runs. The file is hashed through a handle that is kept open: on Windows that handle
+/// refuses every write and delete until the installer has started, so the bytes that were checked are the bytes
+/// that run.
+pub fn launch_installer(path: &Path, expected_sha256: &Digest) -> Result<()> {
+    platform::launch_installer(path, expected_sha256)
+}
+
+/// Checks that the bytes of an open file are the ones expected.
+///
+/// The file is read through the handle that is given, not opened again by its name, so that the bytes that are
+/// hashed are the ones of the file the caller holds.
+pub(crate) fn check_digest_of_open_file(file: &mut std::fs::File, path: &Path, expected: &Digest) -> Result<()> {
+    use sha2::Digest as _;
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|error| UpdaterError::Io(format!("reading {}: {error}", path.display())))?;
+    let digest = Digest::from_bytes(sha2::Sha256::digest(&bytes).into());
+    if &digest != expected {
+        return Err(UpdaterError::Digest(format!(
+            "{} hashes to {digest}, and not to {expected}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Who signed a program with Authenticode: the subject and the issuer of the certificate it was signed with, as
+/// X.500 names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthenticodeSigner {
+    /// The publisher the certificate was issued to.
+    pub subject: String,
+    /// The authority that issued the certificate.
+    pub issuer: String,
+}
+
+/// The signer of a Windows program, when its Authenticode signature verifies.
+///
+/// A program that carries no signature at all is `None`; a program whose signature does not verify (a changed
+/// file, a certificate Windows does not trust) is an error. Only Windows can tell, and the other systems refuse.
+pub fn authenticode_signer(path: &Path) -> Result<Option<AuthenticodeSigner>> {
+    platform::authenticode_signer(path)
 }
 
 /// Exchanges two paths in one step.

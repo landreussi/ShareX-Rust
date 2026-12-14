@@ -59,6 +59,63 @@ jobs:
             --dir "$RUNNER_TEMP/release"
           test -s "$RUNNER_TEMP/release/sharex-release.json"
 
+      # The signature vouches for what the manifest says, so the manifest is checked against the release before it is
+      # signed: the tag is on rust, the manifest is the one of this version, and every artifact it names is on the
+      # release with the same size and SHA-256. A manifest replaced or edited on the draft release is not signed.
+      - name: Check the manifest against the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq .sha)"
+          on_rust="$(gh api "repos/${GITHUB_REPOSITORY}/compare/rust...${commit}" --jq .status)"
+          if [[ "$on_rust" != "identical" && "$on_rust" != "behind" ]]; then
+            echo "Error: ${RELEASE_TAG} points at ${commit}, which is not on rust ($on_rust)." >&2
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/assets"
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir "$RUNNER_TEMP/assets" \
+            --skip-existing
+
+          python3 -I - "$RUNNER_TEMP/release/sharex-release.json" "$RUNNER_TEMP/assets" "$RELEASE_TAG" <<'PY'
+          import hashlib, json, os, sys
+
+          manifest_path, assets, tag = sys.argv[1:4]
+          with open(manifest_path, "rb") as f:
+              manifest = json.loads(f.read())
+          errors = []
+          if manifest.get("version") != tag[1:]:
+              errors.append(f"the manifest is version {manifest.get('version')!r}, the tag is {tag}")
+          artifacts = manifest.get("artifacts") or []
+          if not artifacts:
+              errors.append("the manifest names no artifact")
+          for artifact in artifacts:
+              name = artifact.get("file", "")
+              path = os.path.join(assets, name)
+              if os.path.basename(name) != name or not os.path.isfile(path):
+                  errors.append(f"{name!r} is not an asset of the release")
+                  continue
+              digest = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for block in iter(lambda: f.read(1 << 20), b""):
+                      digest.update(block)
+              size = os.path.getsize(path)
+              if size != artifact.get("size") or digest.hexdigest() != artifact.get("sha256"):
+                  errors.append(f"{name}: the release has {size} bytes, SHA-256 {digest.hexdigest()}; the manifest says {artifact.get('size')}, {artifact.get('sha256')}")
+              else:
+                  print(f"{name}: {size} bytes, SHA-256 {digest.hexdigest()}")
+          if errors:
+              print("\n".join(f"Error: {e}" for e in errors), file=sys.stderr)
+              sys.exit(1)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as f:
+                  f.write(f"Manifest {manifest.get('version')} (seq {manifest.get('seq')}, {manifest.get('channel')}): {len(artifacts)} artifacts match the release.\n")
+          PY
+
       - name: Sign the manifest
         env:
           SHAREX_RELEASE_SIGNING_KEY: ${{ secrets.SHAREX_RELEASE_SIGNING_KEY }}

@@ -32,13 +32,14 @@ fn labels_of(id: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_navigation_has_the_four_groups_and_48_pages_in_the_csharp_order() {
+fn the_navigation_has_the_four_groups_and_47_pages_in_the_csharp_order() {
     let groups: Vec<&str> = CATEGORIES.iter().map(|c| c.id).collect();
     assert_eq!(groups, ["image-uploaders", "text-uploaders", "file-uploaders", "url-shorteners"]);
     let counts: Vec<usize> = CATEGORIES.iter().map(|c| c.pages.len()).collect();
-    assert_eq!(counts, [6, 8, 28, 6]);
+    // C# has 48: Photobucket is removed (D093).
+    assert_eq!(counts, [5, 8, 28, 6]);
     let ids: HashSet<&str> = all_pages().map(|(_, p)| p.id).collect();
-    assert_eq!(ids.len(), 48, "page ids are unique");
+    assert_eq!(ids.len(), 47, "page ids are unique");
     let first: Vec<&str> = CATEGORIES.iter().map(|c| c.pages[0].id).collect();
     assert_eq!(first, ["imgur", "pastebin", "ftp", "bitly"]);
 }
@@ -54,6 +55,8 @@ fn the_pages_match_the_csharp_view_model() {
         let quoted: Vec<&str> = call.split('"').step_by(2).take(3).collect();
         csharp.push((quoted[0].to_string(), quoted[1].to_string(), quoted[2].to_string()));
     }
+    // Photobucket is removed (D093).
+    csharp.retain(|(id, ..)| id != "photobucket");
     // The Shared folder page is made with its resource title and two prefixes.
     assert!(source.contains("new DestinationPageDefinition(\"shared-folder\", Localization.Strings.DestinationSettings_Page_Shared_folder,"));
     assert!(source.contains("[\"LocalhostAccount\", \"LocalhostSelected\"]"));
@@ -77,6 +80,8 @@ fn the_property_list_matches_uploaders_config_cs() {
         let before = line.split('{').next().unwrap().trim();
         csharp.push(before.rsplit(' ').next().unwrap().to_string());
     }
+    // Photobucket is removed (D093): `UploadersConfig.json` keeps its accounts, unread, and no page shows them.
+    csharp.retain(|name| !name.starts_with("Photobucket"));
     let rust: Vec<&str> = CONFIG.iter().map(|m| m.name).collect();
     assert_eq!(rust, csharp);
 }

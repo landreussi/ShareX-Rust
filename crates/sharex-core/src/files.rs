@@ -72,6 +72,49 @@ pub fn file_name_extension(file_path: &str) -> String {
     ext.to_string()
 }
 
+/// Marks a file that was downloaded from `url` as coming from the internet, as browsers do, so Windows (SmartScreen,
+/// Office's Protected View) treats it with the care it gives any other downloaded file. On Windows this writes the
+/// file's `Zone.Identifier` stream; elsewhere it does nothing. A drive that has no alternate data streams (FAT32,
+/// exFAT, some network shares) refuses the stream: that is logged and the file is kept as it is.
+pub fn mark_downloaded(path: &Path, url: Option<&str>) {
+    #[cfg(windows)]
+    if let Err(e) = std::fs::write(with_suffix(path, ":Zone.Identifier"), zone_identifier(url)) {
+        log::warn!("could not mark {} as downloaded: {e}", path.display());
+    }
+    #[cfg(not(windows))]
+    let _ = (path, url);
+}
+
+/// The `Zone.Identifier` stream of a file downloaded from `url`: the Internet zone (3) and, when known, the URL it came
+/// from without its user name and password, which the stream keeps in plain text and Windows shows in the file's
+/// properties. Line breaks and other control characters are dropped so the URL stays on its own line.
+pub fn zone_identifier(url: Option<&str>) -> String {
+    let mut text = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
+    let url: String = url.map(without_userinfo).unwrap_or_default().chars().filter(|c| !c.is_control()).collect();
+    let url = url.trim();
+    if !url.is_empty() {
+        text.push_str("HostUrl=");
+        text.push_str(url);
+        text.push_str("\r\n");
+    }
+    text
+}
+
+/// `url` without the `user:password@` part of its authority, if it has one.
+fn without_userinfo(url: &str) -> String {
+    let url = url.trim();
+    let Some(scheme_end) = url.find("://") else {
+        return url.to_string();
+    };
+    let authority_start = scheme_end + 3;
+    let rest = &url[authority_start..];
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..authority_end].rfind('@') {
+        Some(at) => format!("{}{}", &url[..authority_start], &rest[at + 1..]),
+        None => url.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +146,33 @@ mod tests {
         assert_eq!(file_name_extension("trailing."), "");
         assert_eq!(file_name_extension("noext"), "");
         assert_eq!(file_name_extension(""), "");
+    }
+
+    #[test]
+    fn a_downloaded_file_is_marked_as_from_the_internet_without_credentials() {
+        assert_eq!(
+            zone_identifier(Some("https://example.com/files/a.exe?x=1#top")),
+            "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/files/a.exe?x=1#top\r\n"
+        );
+        assert_eq!(zone_identifier(Some(" https://user:secret@example.com:8080/a.zip ")), "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com:8080/a.zip\r\n");
+        // An `@` after the authority is part of the path or query, not a user name.
+        assert_eq!(zone_identifier(Some("https://example.com/@me/a.png?to=a@b")), "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/@me/a.png?to=a@b\r\n");
+        // A line break can't add a key of its own.
+        assert_eq!(zone_identifier(Some("https://example.com/a\r\nZoneId=0")), "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/aZoneId=0\r\n");
+        assert_eq!(zone_identifier(None), "[ZoneTransfer]\r\nZoneId=3\r\n");
+        assert_eq!(zone_identifier(Some("  ")), "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mark_downloaded_writes_the_zone_identifier_stream() {
+        let dir = std::env::temp_dir().join(format!("sharex-motw-{}-{}", std::process::id(), fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("download.bin");
+        std::fs::write(&file, b"data").unwrap();
+        mark_downloaded(&file, Some("https://user:pw@example.com/download.bin"));
+        let stream = std::fs::read_to_string(with_suffix(&file, ":Zone.Identifier"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(stream.unwrap(), "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/download.bin\r\n");
     }
 }

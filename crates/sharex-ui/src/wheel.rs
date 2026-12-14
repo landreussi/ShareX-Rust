@@ -22,6 +22,13 @@ pub fn notches_with(delta: gpui::ScrollDelta, shift: bool, amounts: (f32, f32)) 
                 ((p.x / chars) as f64, (p.y / lines) as f64)
             }
         }
+        gpui::ScrollDelta::Pages(p) => {
+            if shift && p.y == 0.0 {
+                (0.0, p.x as f64)
+            } else {
+                (p.x as f64, p.y as f64)
+            }
+        }
         gpui::ScrollDelta::Pixels(p) => {
             let (x, y) = (f32::from(p.x) as f64 / 120.0, f32::from(p.y) as f64 / 120.0);
             if shift { (0.0, x + y) } else { (x, y) }

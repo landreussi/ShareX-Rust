@@ -1054,7 +1054,7 @@ impl RegionCapture {
         }
         let dy = match e.delta {
             ScrollDelta::Pixels(p) => f32::from(p.y),
-            ScrollDelta::Lines(l) => l.y,
+            ScrollDelta::Lines(l) | ScrollDelta::Pages(l) => l.y,
         };
         if dy == 0.0 {
             return;
@@ -1947,7 +1947,7 @@ impl RegionCapture {
     fn on_toolbar_scroll(&mut self, e: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let dy = match e.delta {
             ScrollDelta::Pixels(p) => f32::from(p.y),
-            ScrollDelta::Lines(l) => l.y,
+            ScrollDelta::Lines(l) | ScrollDelta::Pages(l) => l.y,
         };
         if !e.modifiers.control || dy == 0.0 {
             return;

@@ -468,8 +468,6 @@ pub static CONFIG: &[Member] = &[
     m("ImageShackSettings", Kind::Object(IMAGE_SHACK)),
     m("FlickrOAuthInfo", Kind::Hidden),
     m("FlickrSettings", Kind::Object(FLICKR)),
-    m("PhotobucketOAuthInfo", Kind::Hidden),
-    m("PhotobucketAccountInfo", NO_MEMBERS),
     m("CheveretoUploader", Kind::Object(CHEVERETO)),
     m("CheveretoDirectURL", Kind::Bool),
     enc("VgymeUserKey"),
@@ -679,7 +677,6 @@ pub static CATEGORIES: &[CategoryDef] = &[
             page!("imgur", "Imgur", "Imgur"),
             page!("imageshack", "ImageShack", "ImageShack"),
             page!("flickr", "Flickr", "Flickr"),
-            page!("photobucket", "Photobucket", "Photobucket"),
             page!("chevereto", "Chevereto", "Chevereto"),
             page!("vgyme", "vgy.me", "Vgyme"),
         ],
@@ -782,7 +779,6 @@ pub fn uploader_form_schema(uploader: &str) -> (&'static [&'static str], Vec<&'s
     }
     let page_id = match uploader {
         "Imgur" => Some("imgur"),
-        "Photobucket" => Some("photobucket"),
         "Chevereto" => Some("chevereto"),
         "Vgyme" => Some("vgyme"),
         "Paste_ee" => Some("paste-ee"),
@@ -874,7 +870,6 @@ pub fn is_secret(member: &Member) -> bool {
 fn page_skips(page: &str, name: &str) -> bool {
     match page {
         "imgur" => matches!(name, "ImgurSelectedAlbum" | "ImgurAlbumList"),
-        "photobucket" => name == "PhotobucketAccountInfo",
         "pushbullet" => name == "PushbulletSettings",
         "puush" => name == "PuushAPIKey",
         "lobfile" => name == "LithiioSettings",

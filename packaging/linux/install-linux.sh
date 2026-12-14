@@ -231,6 +231,48 @@ else
   # .deb or .rpm would then install them readable by root only.
   chmod -R u+rwX,go+rX "$staging/app"
 
+  if [ -n "$out" ]; then
+    # Bundle a pinned BtbN GPL build of FFmpeg 9.1 into the portable tarball (and the AppImage built from it),
+    # matching the Windows release. ShareX looks beside its executable for `ffmpeg`.
+    case "$rid" in
+      linux-x64)
+        ffmpeg_dir="ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1"
+        ffmpeg_sha="1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173"
+        ffmpeg_elf_machine=62
+        ;;
+      linux-arm64)
+        ffmpeg_dir="ffmpeg-n9.1-7-gb19b76de55-linuxarm64-gpl-9.1"
+        ffmpeg_sha="4d1269102e02fc809d6564c8c914b955e8210c7cda4a0ae6abaa8601a6388c0f"
+        ffmpeg_elf_machine=183
+        ;;
+      *)
+        echo "Unsupported FFmpeg target: $rid" >&2
+        exit 1
+        ;;
+    esac
+    ffmpeg_url="https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/${ffmpeg_dir}.tar.xz"
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 300 "$ffmpeg_url" -o "$staging/ffmpeg.tar.xz"
+    (cd "$staging" && echo "$ffmpeg_sha  ffmpeg.tar.xz" | sha256sum -c -)
+    tar -xJOf "$staging/ffmpeg.tar.xz" "$ffmpeg_dir/bin/ffmpeg" > "$staging/app/ffmpeg"
+    tar -xJOf "$staging/ffmpeg.tar.xz" "$ffmpeg_dir/LICENSE.txt" > "$staging/app/Licenses/FFmpeg_license.txt"
+    rm -f "$staging/ffmpeg.tar.xz"
+    [ -s "$staging/app/ffmpeg" ] || { echo "Extracted ffmpeg binary is empty" >&2; exit 1; }
+    [ -s "$staging/app/Licenses/FFmpeg_license.txt" ] || { echo "Extracted FFmpeg license is empty" >&2; exit 1; }
+    python3 - "$staging/app/ffmpeg" "$ffmpeg_elf_machine" <<'PY'
+import struct, sys
+with open(sys.argv[1], "rb") as fh:
+    hdr = fh.read(20)
+if len(hdr) < 20 or hdr[:4] != b"\x7fELF" or hdr[4] != 2 or hdr[5] != 1:
+    raise SystemExit("Bundled ffmpeg is not a 64-bit little-endian ELF binary")
+machine = struct.unpack("<H", hdr[18:20])[0]
+expected = int(sys.argv[2])
+if machine != expected:
+    raise SystemExit(f"Bundled ffmpeg ELF machine {machine} does not match expected {expected}")
+PY
+    chmod 755 "$staging/app/ffmpeg"
+    chmod 644 "$staging/app/Licenses/FFmpeg_license.txt"
+  fi
+
   source_app="$staging/app"
   icon_source="$repo/assets/icon.png"
   license_source="$repo/LICENSE.txt"
@@ -260,6 +302,9 @@ mkdir -p "$destdir$prefix/lib/sharex" "$destdir$prefix/bin" "$destdir$(dirname "
 rm -rf "$destdir$app_dir"
 cp -a "$source_app" "$destdir$app_dir"
 chmod +x "$destdir$app_dir/sharex" "$destdir$app_dir/sharex-trigger" "$destdir$app_dir/sharex-native-messaging-host"
+if [ -f "$destdir$app_dir/ffmpeg" ]; then
+  chmod +x "$destdir$app_dir/ffmpeg"
+fi
 ln -sf "$app_dir/sharex" "$destdir$bin_link"
 ln -sf "$app_dir/sharex-trigger" "$destdir$trigger_link"
 cp -a "$icon_source" "$destdir$icon_file"

@@ -13,7 +13,7 @@
 use crate::error::{Result, UpdaterError};
 use crate::extract::{self, ArchiveFormat, Budget};
 use crate::manifest::{Artifact, Digest, ReleaseManifest};
-use crate::slots::{digest_of_file, Slot, SlotState, SlotStore};
+use crate::slots::{Slot, SlotState, SlotStore};
 use crate::sys;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -178,16 +178,11 @@ pub fn prepare_windows_installer(
 /// programs is never the one that runs.
 ///
 /// The file is hashed again right before it is started: the file that is in the folder is the one that runs,
-/// and it may have been changed since the signed manifest was checked.
+/// and it may have been changed since the signed manifest was checked. The hash and the start are one call of
+/// the system, so that on Windows the file stays locked against writes and deletes from the moment it is hashed
+/// until the installer has started.
 pub fn launch_windows_installer(path: &Path, expected_sha256: &Digest) -> Result<()> {
-    let digest = digest_of_file(path)?;
-    if &digest != expected_sha256 {
-        return Err(UpdaterError::Digest(format!(
-            "{} hashes to {digest}, and not to {expected_sha256}",
-            path.display()
-        )));
-    }
-    sys::launch_installer(path)
+    sys::launch_installer(path, expected_sha256)
 }
 
 /// Puts a new AppImage in the place of the old one.

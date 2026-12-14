@@ -53,3 +53,8 @@ pub fn default_slot_root(launcher: &Path) -> Option<PathBuf> {
         None
     }
 }
+
+/// A Unix program carries no Authenticode signature, so there is nothing to check here.
+pub fn check_signed_like_launcher(_launcher: &Path, _program: &Path) -> Result<()> {
+    Ok(())
+}

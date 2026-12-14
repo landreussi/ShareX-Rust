@@ -245,6 +245,28 @@ impl RecordWindowGeometry {
         }
     }
 
+    /// What the window shows and takes the pointer over (device pixels from its top left, with each part's corner
+    /// radius): the bar and, unless `border` is off, the four 1px strips of the border, so a click inside the region
+    /// goes to the window under it, as through C#'s hollow `ScreenRecordWindow`.
+    pub fn shown_region(&self, border: bool) -> Vec<(sharex_ui::native::Rect, f32)> {
+        let radius = (8.0 * self.scale).round();
+        let mut parts = vec![(
+            (self.toolbar_left_px, self.toolbar_top_px, self.toolbar_width_px, self.toolbar_height_px),
+            radius,
+        )];
+        if border {
+            let (x, y, w, h) = (self.frame_left_px, self.frame_top_px, self.frame_width_px, self.frame_height_px);
+            let b = BORDER_PIXELS;
+            parts.extend([
+                ((x, y, w, b), 0.0),
+                ((x, y + h - b, w, b), 0.0),
+                ((x, y + b, b, h - 2 * b), 0.0),
+                ((x + w - b, y + b, b, h - 2 * b), 0.0),
+            ]);
+        }
+        parts
+    }
+
     /// Recomputes the capture region for a moved window origin (`ScreenRecordWindow.RecordingRegion`). The tests check
     /// the window geometry against it.
     #[cfg(test)]
@@ -536,6 +558,8 @@ pub struct ScreenRecordWindow {
     geometry: RecordWindowGeometry,
     layer_monitor: Option<LayerMonitor>,
     last_input_rect: Option<Bounds<Pixels>>,
+    /// The popup's window region as last set ([`RecordWindowGeometry::shown_region`]).
+    shown_region: Option<Vec<(sharex_ui::native::Rect, f32)>>,
     on_actions: SharedOnRecordActions,
     dragging: Option<DragSession>,
     focus: FocusHandle,
@@ -629,6 +653,7 @@ impl ScreenRecordWindow {
                     geometry,
                     layer_monitor: Some(lm),
                     last_input_rect: None,
+                    shown_region: None,
                     on_actions: on_actions_layer,
                     dragging: None,
                     focus: cx.focus_handle(),
@@ -748,6 +773,7 @@ impl ScreenRecordWindow {
                     geometry,
                     layer_monitor: None,
                     last_input_rect: None,
+                    shown_region: None,
                     on_actions,
                     dragging: None,
                     focus,
@@ -1166,6 +1192,13 @@ impl Render for ScreenRecordWindow {
                     size(px(self.state.displayed_toolbar_width()), px(TOOLBAR_HEIGHT)),
                 );
                 crate::sys::pass_pointer_except(window, &[tb_bounds]);
+                // Windows and X11: the window is cut to the border and the bar, so the region inside is hollow.
+                let shown = self.geometry.shown_region(!self.state.encoding);
+                if self.shown_region.as_ref() != Some(&shown)
+                    && sharex_ui::native::set_shown_region(window, &shown, cx)
+                {
+                    self.shown_region = Some(shown);
+                }
                 (
                     self.geometry.frame_left_px as f32 / scale,
                     self.geometry.frame_top_px as f32 / scale,
@@ -1474,6 +1507,23 @@ mod tests {
         // At 1x nothing moves.
         let one = RecordWindowGeometry::compute_in_pixels(region, TOOLBAR_WIDTH, Some(work), 1.0);
         assert_eq!(one.on_whole_points(), one);
+    }
+
+    #[test]
+    fn shown_region_is_the_bar_and_the_border_strips_only() {
+        let work = Rect::new(0, 0, 1920, 1080);
+        let g = RecordWindowGeometry::compute_in_pixels(PixelRect::new(200, 200, 640, 360), TOOLBAR_WIDTH, Some(work), 1.0);
+        let parts = g.shown_region(true);
+        assert_eq!(parts[0], ((g.toolbar_left_px, g.toolbar_top_px, 461, 42), 8.0));
+        let strips: Vec<_> = parts[1..].iter().map(|p| p.0).collect();
+        assert_eq!(strips, vec![(0, 0, 642, 1), (0, 361, 642, 1), (0, 1, 1, 360), (641, 1, 1, 360)]);
+        // No point of the region itself is shown.
+        let inside = |(x, y, w, h): sharex_ui::native::Rect, px: i32, py: i32| px >= x && py >= y && px < x + w && py < y + h;
+        for (px, py) in [(1, 1), (320, 180), (640, 360)] {
+            assert!(!parts.iter().any(|p| inside(p.0, px, py)), "({px}, {py})");
+        }
+        // While encoding there is no border, only the bar.
+        assert_eq!(g.shown_region(false), parts[..1].to_vec());
     }
 
     #[test]

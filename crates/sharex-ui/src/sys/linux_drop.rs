@@ -17,7 +17,7 @@
 use super::drop_queue::Queue;
 use crate::drop_target::{BitmapFormat, DropBitmap, DropData, DropEvent};
 use gpui::{App, Window, WindowId};
-use gpui_linux::external_drop::{self, DropWindow, ExternalDropEvent};
+use gpui_platform_linux::external_drop::{self, DropWindow, ExternalDropEvent};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

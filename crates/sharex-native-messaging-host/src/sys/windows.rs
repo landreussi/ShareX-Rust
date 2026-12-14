@@ -15,6 +15,19 @@ fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
+/// Narrows the folders a DLL may be loaded from to System32 and the host's own folder
+/// (`SetDefaultDllDirectories`), so that a DLL is not taken from the folder the browser started the host in nor from
+/// a folder of the PATH. It only fails on a Windows without the call, which ShareX does not run on.
+pub fn restrict_dll_search_path() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
+    }
+}
+
 /// `$"\"{path}\" -NativeMessagingInput \"{tempFilePath}\""`. Neither path can hold a quote or end in a backslash
 /// (the temp file ends in `.json`), so plain quotes are enough.
 pub fn command_line(sharex: &Path, file: &Path) -> OsString {

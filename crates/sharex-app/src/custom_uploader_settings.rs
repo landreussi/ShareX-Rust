@@ -219,7 +219,6 @@ impl Fields {
 enum Combo {
     Method,
     Body,
-    Test(usize),
     /// A kind's combo in the Default uploaders panel.
     Default(usize),
 }
@@ -760,29 +759,24 @@ impl CustomUploaderSettings {
         .detach();
     }
 
-    /// Resolves the selected uploader for `kind` and checks `IsUploadAllowed` when not already testing.
-    fn prepare_test(testing: bool, config: &sharex_uploaders::UploadersConfig, kind: Dest, cx: &mut App) -> Option<(i32, CustomUploaderItem)> {
-        let selected = match kind {
-            k if k == Dest::ImageUploader => config.custom_image_uploader_selected,
-            k if k == Dest::TextUploader => config.custom_text_uploader_selected,
-            k if k == Dest::FileUploader => config.custom_file_uploader_selected,
-            k if k == Dest::URLShortener => config.custom_url_shortener_selected,
-            _ => config.custom_url_sharing_service_selected,
-        };
-        let item = config.custom_uploader(selected).cloned()?;
+    /// Resolves uploader `index` (the one selected in the library) and checks `IsUploadAllowed` when not already
+    /// testing.
+    fn prepare_test(testing: bool, config: &sharex_uploaders::UploadersConfig, index: Option<usize>, cx: &mut App) -> Option<CustomUploaderItem> {
+        let item = config.custom_uploaders_list.get(index?).cloned()?;
         if testing || !crate::upload::is_upload_allowed(cx) {
             return None;
         }
-        Some((selected, item))
+        Some(item)
     }
 
-    /// A Test button: a text uploader asks for the text first, in the Text upload dialog holding the sample, and
-    /// uploads only when it is confirmed (`OnTestTextClick`).
+    /// A Test button: tests `kind` with the uploader selected in the library. A text uploader asks for the text
+    /// first, in the Text upload dialog holding the sample, and uploads only when it is confirmed (`OnTestTextClick`).
     fn test(&mut self, kind: Dest, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.selected;
         if kind != Dest::TextUploader {
-            return self.run_test(kind, None, window, cx);
+            return self.run_test(kind, index, None, cx);
         }
-        if Self::prepare_test(self.testing, &AppState::get(cx).uploaders.clone(), kind, cx).is_none() {
+        if Self::prepare_test(self.testing, &AppState::get(cx).uploaders.clone(), index, cx).is_none() {
             return;
         }
         let this = cx.weak_entity();
@@ -790,17 +784,16 @@ impl CustomUploaderSettings {
         let sample = tr(m::CustomUploaderSettingsWindow_TextUploadSample).to_string();
         crate::upload_dialogs::ask_upload_text(sample, move |text, cx| {
             let Some(text) = text else { return };
-            let _ = handle.update(cx, |_, window, cx| this.update(cx, |this, cx| this.run_test(kind, Some(text), window, cx)));
+            let _ = handle.update(cx, |_, _, cx| this.update(cx, |this, cx| this.run_test(kind, index, Some(text), cx)));
         }, cx);
     }
 
-    /// Uploads a sample with the selected uploader of a kind (`TestAsync`); `text` is what a text uploader sends.
-    fn run_test(&mut self, kind: Dest, text: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Uploads a sample of `kind` with uploader `index` (`TestAsync`); `text` is what a text uploader sends.
+    fn run_test(&mut self, kind: Dest, index: Option<usize>, text: Option<String>, cx: &mut Context<Self>) {
         let config = AppState::get(cx).uploaders.clone();
         // The test upload is a real request, so it goes through the proxy like any other.
         let proxy = crate::upload::job_proxy(&AppState::get(cx).config);
-        let Some((selected, item)) = Self::prepare_test(self.testing, &config, kind, cx) else { return };
-        self.select(Some(selected as usize), window, cx);
+        let Some(item) = Self::prepare_test(self.testing, &config, index, cx) else { return };
         let Some((data, file_name, input)) = test_sample(kind, text) else {
             self.status = tr(m::CustomUploaderSettingsWindow_TestCancelled).into();
             cx.notify();
@@ -1289,10 +1282,6 @@ impl CustomUploaderSettings {
         match which {
             Combo::Method => self.edit(cx, |item| item.request_method = METHODS[i.min(4)]),
             Combo::Body => self.edit(cx, |item| item.body = BODIES[i.min(5)]),
-            Combo::Test(k) => {
-                set_default(&mut AppState::get_mut(cx).uploaders, KINDS[k.min(4)], i as i32);
-                cx.notify();
-            }
             Combo::Default(k) => self.make_default(KINDS[k.min(4)], i, cx),
         }
     }
@@ -1330,7 +1319,6 @@ impl CustomUploaderSettings {
         let id = match which {
             Combo::Method => SharedString::from("method"),
             Combo::Body => SharedString::from("body"),
-            Combo::Test(k) => SharedString::from(format!("test-combo-{k}")),
             Combo::Default(k) => SharedString::from(format!("default-combo-{k}")),
         };
         let set_open = by_value(cx, move |this: &mut Self, open: bool, _, cx| {
@@ -1564,46 +1552,25 @@ impl CustomUploaderSettings {
                     .into_any_element()
             }
             _ => {
-                let config = AppState::get(cx).uploaders.clone();
-                let names: Vec<SharedString> = config.custom_uploaders_list.iter().map(|u| SharedString::from(u.display_name())).collect();
-                let selected = [
-                    config.custom_image_uploader_selected,
-                    config.custom_text_uploader_selected,
-                    config.custom_file_uploader_selected,
-                    config.custom_url_shortener_selected,
-                    config.custom_url_sharing_service_selected,
-                ];
+                // Each card tests its data type with the uploader selected in the library; a type the uploader
+                // doesn't declare can't be tested.
+                let item = self.selected.and_then(|i| uploaders(cx).get(i).cloned());
                 let mut cards = Vec::new();
                 for (k, kind) in KINDS.into_iter().enumerate() {
-                    let open = self.open_combo == Some(Combo::Test(k));
-                    let index = usize::try_from(selected[k]).unwrap_or(0);
-                    let current = names.get(index).cloned();
+                    let enabled = !self.testing && item.as_ref().is_some_and(|u| u.destination_type.contains(kind));
                     cards.push(
                         card(&p)
                             .flex_1()
                             .flex_basis(px(0.0))
-                            .gap(px(7.0))
-                            .child(div().flex().items_center().gap(px(8.0)).child(icon(kind_icon(kind), 18.0, p.accent_icon)).child(card_title(kind_name(kind), &p)))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(5.0))
-                                    .child(self.combo_field(
-                                        Combo::Test(k),
-                                        sharex_ui::a11y::name(combo(SharedString::from(format!("test-combo-{k}")), current, "", !names.is_empty(), &p), kind_name(kind)).h(px(30.0)).font_weight(FontWeight::SEMIBOLD).on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_combo = if open { None } else { Some(Combo::Test(k)) };
-                                            cx.notify();
-                                        })),
-                                        names.clone(),
-                                        index,
-                                        160.0,
-                                        !names.is_empty(),
-                                        window,
-                                        cx,
-                                    ))
+                                    .gap(px(8.0))
+                                    .child(icon(kind_icon(kind), 18.0, p.accent_icon))
+                                    .child(card_title(kind_name(kind), &p))
                                     .child(div().flex_1())
-                                    .child(sharex_ui::a11y::name(compact(SharedString::from(format!("test-{k}")), ButtonContent::Primary, !self.testing && !names.is_empty(), &p), tr(m::CustomUploaderSettingsWindow_Test)).h(px(40.0)).child(tr(m::CustomUploaderSettingsWindow_Test)).on_click(cx.listener(move |this, _, w, cx| this.test(kind, w, cx)))),
+                                    .child(sharex_ui::a11y::name(compact(SharedString::from(format!("test-{k}")), ButtonContent::Primary, enabled, &p), tr(m::CustomUploaderSettingsWindow_Test)).h(px(40.0)).child(tr(m::CustomUploaderSettingsWindow_Test)).on_click(cx.listener(move |this, _, w, cx| this.test(kind, w, cx)))),
                             )
                             .into_any_element(),
                     );
@@ -2316,7 +2283,7 @@ mod message_box_tests {
                     sharex_l10n::set_language("en");
 
                     let config = AppState::get(cx).uploaders.clone();
-                    let prepared = CustomUploaderSettings::prepare_test(false, &config, Dest::ImageUploader, cx);
+                    let prepared = CustomUploaderSettings::prepare_test(false, &config, Some(0), cx);
                     assert_eq!(prepared.is_some(), should_allow, "policy={policy} setting={setting}");
                 });
 

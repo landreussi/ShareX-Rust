@@ -314,7 +314,10 @@ fn download_then_upload(item_id: u64, url: String, path: PathBuf, kind: DataKind
     let cancel = state.tasks.iter().find(|t| t.id == item_id).and_then(|t| t.upload_cancel.clone()).unwrap_or_default();
     let download_job = Job { progress: None, cancel, proxy: job_proxy(&state.config), known_hosts: None, early_url: None };
     let work = sharex_ui::large_stack::spawn("upload-download-source", move || {
-        let data = sharex_uploaders::http::download_file(&download_job, &url, &path).and_then(|_| Ok(std::fs::read(&path)?));
+        let data = sharex_uploaders::http::download_file(&download_job, &url, &path).and_then(|_| {
+            sharex_core::files::mark_downloaded(&path, Some(&url));
+            Ok(std::fs::read(&path)?)
+        });
         let image = data.as_ref().ok().filter(|_| kind == DataKind::Image).and_then(|d| image::load_from_memory(d).ok()).map(|i| Arc::new(i.to_rgba8()));
         (data.map_err(|e| e.to_string()), image)
     });
@@ -576,8 +579,10 @@ fn begin(
                 let download_job = Job { progress: None, ..job.clone() };
                 // The file is read back to show a downloaded image as the task's thumbnail.
                 let read_back = kind == DataKind::Image;
-                let downloaded = sharex_uploaders::http::download_file(&download_job, &url, &path)
-                    .and_then(|_| Ok(if read_back { std::fs::read(&path)? } else { Vec::new() }));
+                let downloaded = sharex_uploaders::http::download_file(&download_job, &url, &path).and_then(|_| {
+                    sharex_core::files::mark_downloaded(&path, Some(&url));
+                    Ok(if read_back { std::fs::read(&path)? } else { Vec::new() })
+                });
                 match downloaded {
                     Ok(data) => {
                         if kind == DataKind::Image {

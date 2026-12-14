@@ -217,7 +217,7 @@ fn flyout_key(key: &str, shift: bool, target: Target) -> Option<FlyoutAction> {
 /// delta.
 fn wheel_rows(pending: &mut f32, delta: ScrollDelta) -> i32 {
     match delta {
-        ScrollDelta::Lines(d) => {
+        ScrollDelta::Lines(d) | ScrollDelta::Pages(d) => {
             *pending = 0.0;
             if d.y < 0.0 {
                 1

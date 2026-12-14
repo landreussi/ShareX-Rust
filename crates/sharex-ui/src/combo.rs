@@ -378,7 +378,7 @@ pub fn keyboard(mut trigger: gpui::Stateful<gpui::Div>, state: &Entity<ComboStat
         .on_scroll(move |e: &ScrollEvent, window, cx| {
             let (dx, dy) = match e.delta {
                 ScrollDelta::Pixels(d) => (f32::from(d.x), f32::from(d.y)),
-                ScrollDelta::Lines(d) => (d.x, d.y),
+                ScrollDelta::Lines(d) | ScrollDelta::Pages(d) => (d.x, d.y),
             };
             let selected = wheel_state.read(cx).nav.wheel_selected.or(wheel.selected);
             match wheel_action(dx, dy, e.modifiers.shift, wheel.open, wheel_focus.is_focused(window), selected, wheel.items.len()) {

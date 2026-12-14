@@ -758,8 +758,6 @@ top_level_access! {
         "ImgurSelectedAlbum",
         "ImgurAlbumList",
         "FlickrOAuthInfo",
-        "PhotobucketOAuthInfo",
-        "PhotobucketAccountInfo",
         "GistOAuth2Info",
         "DropboxOAuth2Info",
         "OneDriveV2OAuth2Info",

@@ -167,10 +167,19 @@ pub fn is_read_only_mount(path: &Path) -> bool {
 
 /// Starts the installer of a release.
 ///
-/// The installer of Windows is a Windows program, so there is nothing to start here.
-pub fn launch_installer(path: &Path) -> Result<()> {
-    let _ = path;
+/// The installer of Windows is a Windows program, so there is nothing to start here. The file is still checked
+/// first, so that a file that is not the one expected is reported as such on every system.
+pub fn launch_installer(path: &Path, expected_sha256: &crate::manifest::Digest) -> Result<()> {
+    let mut file =
+        File::open(path).map_err(|error| UpdaterError::Io(format!("opening {}: {error}", path.display())))?;
+    crate::sys::check_digest_of_open_file(&mut file, path, expected_sha256)?;
     Err(UpdaterError::State("the installer of a release can only be started on Windows".into()))
+}
+
+/// The Authenticode signer of a program. Authenticode is a Windows thing.
+pub fn authenticode_signer(path: &Path) -> Result<Option<crate::sys::AuthenticodeSigner>> {
+    let _ = path;
+    Err(UpdaterError::State("only Windows can verify an Authenticode signature".into()))
 }
 
 /// Exchanges two paths in one step.

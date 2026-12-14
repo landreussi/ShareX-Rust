@@ -58,6 +58,38 @@ DESTDIR="$staging/root" PREFIX=/usr "$staging/$name/install.sh" >/dev/null
 # Under a strict umask the extraction and install.sh leave folders and files only their owner can read.
 chmod -R u+rwX,go+rX "$staging/root"
 
+# Build the AppImage tree before stripping bundled FFmpeg from the .deb/.rpm staging root:
+# portable/AppImage builds ship FFmpeg beside sharex, while .deb/.rpm depend on the distro package.
+appdir="$staging/ShareX.AppDir"
+mkdir -p "$appdir"
+cp -a "$staging/root/usr" "$appdir/usr"
+[ -x "$appdir/usr/lib/sharex/app/ffmpeg" ] || { echo "Missing bundled ffmpeg in tarball for AppImage" >&2; exit 1; }
+[ -f "$appdir/usr/lib/sharex/app/Licenses/FFmpeg_license.txt" ] || { echo "Missing bundled FFmpeg_license.txt in tarball for AppImage" >&2; exit 1; }
+rm -f "$appdir/usr/bin/sharex" "$appdir/usr/bin/sharex-trigger"
+rm -rf "$appdir/usr/lib/mozilla"
+ln -s ../lib/sharex/app/sharex "$appdir/usr/bin/sharex"
+ln -s ../lib/sharex/app/sharex-trigger "$appdir/usr/bin/sharex-trigger"
+sed 's|/usr/bin/sharex|sharex|' "$staging/root/usr/share/applications/sharex.desktop" >"$appdir/sharex.desktop"
+cp -a "$staging/root/usr/share/icons/hicolor/256x256/apps/sharex.png" "$appdir/sharex.png"
+ln -s sharex.png "$appdir/.DirIcon"
+cat >"$appdir/AppRun" <<'APPRUN'
+#!/bin/sh
+here="$(dirname "$(readlink -f "$0")")"
+if [ "${1:-}" = "--browser-host" ]; then
+  shift
+  exec "$here/usr/lib/sharex/app/sharex-native-messaging-host" "$@"
+fi
+if [ "${1:-}" = "--trigger" ]; then
+  shift
+  exec "$here/usr/lib/sharex/app/sharex-trigger" "$@"
+fi
+exec "$here/usr/lib/sharex/app/sharex" "$@"
+APPRUN
+chmod +x "$appdir/AppRun"
+chmod -R u+rwX,go+rX "$appdir"
+
+rm -f "$staging/root/usr/lib/sharex/app/ffmpeg" "$staging/root/usr/lib/sharex/app/Licenses/FFmpeg_license.txt"
+
 license_entry=""
 if [ -f "$staging/root/usr/share/licenses/sharex/LICENSE.txt" ]; then
   license_entry=$(cat <<EOF
@@ -119,7 +151,8 @@ overrides:
       - libwayland-client0
       - libvulkan1
       - "libasound2t64 | libasound2"
-    recommends: [wl-clipboard, xclip, ffmpeg, xdg-utils, libnotify-bin]
+      - ffmpeg
+    recommends: [wl-clipboard, xclip, xdg-utils, libnotify-bin]
     suggests: [gstreamer1.0-pipewire]
   rpm:
     depends:
@@ -134,7 +167,8 @@ overrides:
       - libwayland-client
       - vulkan-loader
       - alsa-lib
-    recommends: [wl-clipboard, xclip, ffmpeg-free, xdg-utils, libnotify]
+      - "(ffmpeg-free or ffmpeg)"
+    recommends: [wl-clipboard, xclip, xdg-utils, libnotify]
     suggests: [pipewire-gstreamer]
 rpm:
   summary: Screenshot, screen recording and file sharing tool
@@ -150,32 +184,6 @@ if [ -n "${LINUX_GPG_KEY_FILE:-}" ]; then
     fi
   } >>"$staging/nfpm.yaml"
 fi
-
-appdir="$staging/ShareX.AppDir"
-mkdir -p "$appdir"
-cp -a "$staging/root/usr" "$appdir/usr"
-rm -f "$appdir/usr/bin/sharex" "$appdir/usr/bin/sharex-trigger"
-rm -rf "$appdir/usr/lib/mozilla"
-ln -s ../lib/sharex/app/sharex "$appdir/usr/bin/sharex"
-ln -s ../lib/sharex/app/sharex-trigger "$appdir/usr/bin/sharex-trigger"
-sed 's|/usr/bin/sharex|sharex|' "$staging/root/usr/share/applications/sharex.desktop" >"$appdir/sharex.desktop"
-cp -a "$staging/root/usr/share/icons/hicolor/256x256/apps/sharex.png" "$appdir/sharex.png"
-ln -s sharex.png "$appdir/.DirIcon"
-cat >"$appdir/AppRun" <<'APPRUN'
-#!/bin/sh
-here="$(dirname "$(readlink -f "$0")")"
-if [ "${1:-}" = "--browser-host" ]; then
-  shift
-  exec "$here/usr/lib/sharex/app/sharex-native-messaging-host" "$@"
-fi
-if [ "${1:-}" = "--trigger" ]; then
-  shift
-  exec "$here/usr/lib/sharex/app/sharex-trigger" "$@"
-fi
-exec "$here/usr/lib/sharex/app/sharex" "$@"
-APPRUN
-chmod +x "$appdir/AppRun"
-chmod -R u+rwX,go+rX "$appdir"
 
 if [ -n "$stage_only_dir" ]; then
   mkdir -p "$stage_only_dir"

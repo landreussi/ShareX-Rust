@@ -12,7 +12,7 @@
 use super::linux_drop::drop_window;
 use crate::file_drag::Effects;
 use gpui::{App, Window, WindowId};
-use gpui_linux::file_drag::{self, DragActions};
+use gpui_platform_linux::file_drag::{self, DragActions};
 use std::cell::Cell;
 use std::path::PathBuf;
 

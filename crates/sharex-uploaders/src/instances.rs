@@ -533,7 +533,6 @@ pub fn snapshot_settings_from_config(uploader: &str, config: &UploadersConfig) -
                 "YouTubeOAuth2Info" => serde_json::to_value(&config.youtube_oauth2_info),
                 "GoogleCloudStorageOAuth2Info" => serde_json::to_value(&config.google_cloud_storage_oauth2_info),
                 "FlickrOAuthInfo" => serde_json::to_value(&config.flickr_oauth_info),
-                "PhotobucketOAuthInfo" => serde_json::to_value(&config.photobucket_oauth_info),
                 _ => continue,
             };
             if let Ok(v) = v {
@@ -658,9 +657,6 @@ fn snapshot_legacy(uploader: &str, config: &UploadersConfig) -> Value {
         }),
         "ImageShack" => serde_json::to_value(&config.image_shack_settings).unwrap_or(Value::Object(Map::new())),
         "Flickr" => serde_json::to_value(&config.flickr_settings).unwrap_or(Value::Object(Map::new())),
-        "Photobucket" => serde_json::json!({
-            "PhotobucketAccountInfo": config.photobucket_account_info,
-        }),
         "Chevereto" => serde_json::json!({
             "CheveretoUploader": config.chevereto_uploader,
             "CheveretoDirectURL": config.chevereto_direct_url,
@@ -1244,7 +1240,6 @@ pub fn migrate_from_legacy_with_secrets(
         "Imgur",
         "ImageShack",
         "Flickr",
-        "Photobucket",
         "Chevereto",
         "Vgyme",
         "Hastebin",
@@ -1284,7 +1279,6 @@ pub fn migrate_from_legacy_with_secrets(
             "Imgur" | "Dropbox" => true,
             "ImageShack" => uploaders.image_shack_settings.auth_token.as_deref().is_some_and(|t| !t.is_empty()),
             "Flickr" => uploaders.flickr_oauth_info.is_some(),
-            "Photobucket" => uploaders.photobucket_oauth_info.is_some() || uploaders.photobucket_account_info.is_some(),
             "Chevereto" => uploaders.chevereto_uploader.upload_url.as_deref().is_some_and(|u| !u.is_empty()),
             "Vgyme" => !uploaders.vgyme_user_key.is_empty(),
             "Pastebin" => {

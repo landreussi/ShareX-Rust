@@ -459,17 +459,6 @@ fn flickr_instance(id: &str, name: &str) -> DestinationInstance {
     }
 }
 
-fn photobucket_instance(id: &str, name: &str) -> DestinationInstance {
-    DestinationInstance {
-        id: id.into(),
-        name: name.into(),
-        uploader: "Photobucket".into(),
-        accepts: vec![sharex_uploaders::instances::PremadeFileType::Images],
-        settings: json!({}),
-        secret_ref: None,
-    }
-}
-
 #[test]
 fn flickr_oauth1_per_instance_sign_in_isolation_and_sign_out() {
     let store = MemorySecretStore::new();
@@ -552,61 +541,6 @@ fn flickr_oauth1_per_instance_sign_in_isolation_and_sign_out() {
 
     // Also verify B (unsealed) is untouched.
     assert!(b.secret_ref.is_none());
-}
-
-#[test]
-fn photobucket_oauth1_per_instance_sign_in_and_sign_out() {
-    let store = MemorySecretStore::new();
-    assert!(instance_oauth::is_oauth1_uploader("Photobucket"));
-    assert_eq!(instance_oauth::account_key_for("Photobucket"), Some("PhotobucketOAuthInfo"));
-    // Live Photobucket endpoints are unavailable over HTTPS.
-    let live_err = instance_oauth::begin_oauth1(&Job::default(), "Photobucket", ("ck".into(), "cs".into()))
-        .err()
-        .expect("live Photobucket should report unavailable");
-    assert!(live_err.contains("HTTPS") || live_err.contains("Photobucket"), "{live_err}");
-
-    // Offline/mocked OAuth 1.0a flow via explicit endpoints.
-    let mut inst = photobucket_instance("pb-1", "Photobucket 1");
-    let (base, _) = serve_sequence(vec![
-        ("200 OK", "oauth_token=PB-REQ&oauth_token_secret=PB-REQ-SEC"),
-        ("200 OK", "oauth_token=PB-USER-TOK&oauth_token_secret=PB-USER-SEC&subdomain=s123.photobucket.com&username=alice"),
-    ]);
-    let endpoints = instance_oauth::OAuth1Endpoints {
-        request_token_url: format!("{base}/request_token"),
-        authorize_url: format!("{base}/authorize"),
-        access_token_url: format!("{base}/access_token"),
-    };
-    let pending = instance_oauth::begin_oauth1_at(&Job::default(), "Photobucket", ("pb-ck".into(), "pb-cs".into()), &endpoints).unwrap();
-    let signed = instance_oauth::complete_oauth1(&Job::default(), &pending, "987654").unwrap();
-    assert_eq!(signed.who, "alice");
-    instance_oauth::commit_oauth1_sign_in(&store, &mut inst, &signed).unwrap();
-    assert!(is_signed_in(&store, &inst));
-
-    // Settings keep non-secret ConsumerKey and PhotobucketAccountInfo, never tokens or consumer secret.
-    let inst_json = serde_json::to_string(&inst).unwrap();
-    for needle in ["pb-cs", "PB-USER-TOK", "PB-USER-SEC", "PB-REQ", "PB-REQ-SEC"] {
-        assert!(!inst_json.contains(needle), "Photobucket instance JSON leaked a sensitive value");
-    }
-    assert!(inst_json.contains("s123.photobucket.com"), "{inst_json}");
-    assert!(inst_json.contains("\"ConsumerKey\":\"pb-ck\""), "{inst_json}");
-    assert!(!sharex_uploaders::instance_secrets::has_inline_secrets(&inst.settings));
-
-    // Hydrating applies Photobucket tokens and account info.
-    let (cfg, _) = try_apply_instance_to_config_with_secrets(&UploadersConfig::default(), &inst, Some(&store)).unwrap();
-    let info = cfg.photobucket_oauth_info.unwrap();
-    assert_eq!(info.consumer_key, "pb-ck");
-    assert_eq!(info.consumer_secret, "pb-cs");
-    assert_eq!(info.user_token, "PB-USER-TOK");
-    assert_eq!(info.user_secret, "PB-USER-SEC");
-    let acct = cfg.photobucket_account_info.unwrap();
-    assert_eq!(acct.subdomain, "s123.photobucket.com");
-    assert_eq!(acct.album_id, "alice");
-
-    // Sign out clears tokens AND PhotobucketAccountInfo.
-    sign_out_instance(&store, &mut inst).unwrap();
-    assert!(!is_signed_in(&store, &inst));
-    assert!(inst.settings.get("PhotobucketAccountInfo").is_none());
-    assert_eq!(instance_oauth::resolve_oauth1_consumer(&store, &inst, None).unwrap(), ("pb-ck".into(), "pb-cs".into()));
 }
 
 #[test]

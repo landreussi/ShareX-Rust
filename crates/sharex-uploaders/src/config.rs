@@ -148,32 +148,6 @@ impl Default for FlickrSettings {
     }
 }
 
-/// `PhotobucketAccountInfo` (`Photobucket.cs`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct PhotobucketAccountInfo {
-    #[serde(deserialize_with = "de_null_default")]
-    pub subdomain: String,
-    #[serde(rename = "AlbumID", deserialize_with = "de_null_default")]
-    pub album_id: String,
-    #[serde(deserialize_with = "de_null_default")]
-    pub album_list: Vec<String>,
-    #[serde(rename = "ActiveAlbumID")]
-    pub active_album_id: i32,
-}
-
-impl PhotobucketAccountInfo {
-    /// Returns the active album path (`PhotobucketAccountInfo.ActiveAlbumPath`), falling back to `album_id`.
-    pub fn active_album_path(&self) -> &str {
-        usize::try_from(self.active_album_id)
-            .ok()
-            .and_then(|i| self.album_list.get(i))
-            .map(String::as_str)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&self.album_id)
-    }
-}
-
 /// `CheveretoUploader` (`CheveretoUploader.cs`).
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -761,9 +735,6 @@ pub struct UploadersConfig {
     #[serde(rename = "FlickrOAuthInfo")]
     pub flickr_oauth_info: Option<OAuthInfo>,
     pub flickr_settings: FlickrSettings,
-    #[serde(rename = "PhotobucketOAuthInfo")]
-    pub photobucket_oauth_info: Option<OAuthInfo>,
-    pub photobucket_account_info: Option<PhotobucketAccountInfo>,
 
     // Chevereto & vgy.me
     pub chevereto_uploader: CheveretoUploader,
@@ -1059,8 +1030,6 @@ impl std::fmt::Debug for UploadersConfig {
             .field("image_shack_settings", &self.image_shack_settings)
             .field("flickr_oauth_info", &self.flickr_oauth_info)
             .field("flickr_settings", &self.flickr_settings)
-            .field("photobucket_oauth_info", &self.photobucket_oauth_info)
-            .field("photobucket_account_info", &self.photobucket_account_info)
             .field("chevereto_uploader", &self.chevereto_uploader)
             .field("vgyme_user_key", &redact_str(&self.vgyme_user_key))
             .field("gist_oauth2_info", &self.gist_oauth2_info)
@@ -1147,8 +1116,6 @@ impl Default for UploadersConfig {
             image_shack_settings: ImageShackOptions::default(),
             flickr_oauth_info: None,
             flickr_settings: FlickrSettings::default(),
-            photobucket_oauth_info: None,
-            photobucket_account_info: None,
             chevereto_uploader: CheveretoUploader::default(),
             chevereto_direct_url: true,
             vgyme_user_key: String::new(),
@@ -1526,7 +1493,6 @@ mod tests {
         assert!(cfg.flickr_settings.direct_link);
         assert!(cfg.chevereto_direct_url);
         assert!(cfg.vgyme_user_key.is_empty());
-        assert!(cfg.photobucket_account_info.is_none());
 
         cfg.image_shack_settings = ImageShackOptions {
             username: Some("alice".into()),
@@ -1548,12 +1514,6 @@ mod tests {
             content_type: Some("2".into()),
             hidden: Some("1".into()),
         };
-        cfg.photobucket_account_info = Some(PhotobucketAccountInfo {
-            subdomain: "api123.photobucket.com".into(),
-            album_id: "alice".into(),
-            album_list: vec!["alice/screenshots".into(), "alice/other".into()],
-            active_album_id: 1,
-        });
         cfg.chevereto_uploader = CheveretoUploader {
             upload_url: Some("https://img.example.com/api/1/upload".into()),
             api_key: Some("chev-key".into()),
@@ -1563,9 +1523,6 @@ mod tests {
 
         let json = serde_json::to_value(&cfg).unwrap();
         assert_eq!(json["ImageShackSettings"]["Auth_token"], "tok123");
-        assert_eq!(json["PhotobucketAccountInfo"]["Subdomain"], "api123.photobucket.com");
-        assert_eq!(json["PhotobucketAccountInfo"]["AlbumID"], "alice");
-        assert_eq!(json["PhotobucketAccountInfo"]["ActiveAlbumID"], 1);
         assert_eq!(json["CheveretoUploader"]["UploadURL"], "https://img.example.com/api/1/upload");
         assert_eq!(json["CheveretoUploader"]["APIKey"], "chev-key");
         assert_eq!(json["CheveretoDirectURL"], false);
@@ -1573,31 +1530,18 @@ mod tests {
 
         let decoded: UploadersConfig = serde_json::from_value(json).unwrap();
         assert_eq!(decoded, cfg);
-        assert_eq!(
-            decoded.photobucket_account_info.as_ref().unwrap().active_album_path(),
-            "alice/other"
-        );
     }
 
     #[test]
-    fn image_host_settings_handle_null_strings_and_fallback_album() {
+    fn image_host_settings_handle_null_strings() {
         let raw = serde_json::json!({
             "CheveretoUploader": { "UploadURL": null, "APIKey": null },
-            "VgymeUserKey": null,
-            "PhotobucketAccountInfo": {
-                "Subdomain": null,
-                "AlbumID": "default_album",
-                "AlbumList": null,
-                "ActiveAlbumID": 5
-            }
+            "VgymeUserKey": null
         });
         let cfg: UploadersConfig = serde_json::from_value(raw).unwrap();
         assert_eq!(cfg.chevereto_uploader.upload_url, None);
         assert_eq!(cfg.chevereto_uploader.api_key, None);
         assert_eq!(cfg.vgyme_user_key, "");
-        let pb = cfg.photobucket_account_info.unwrap();
-        assert_eq!(pb.subdomain, "");
-        assert_eq!(pb.active_album_path(), "default_album");
     }
 
     #[test]

@@ -505,9 +505,14 @@ impl RemoteStorageBrowserWindow {
                     move |p, job| {
                         let mut file = std::fs::File::create(&target).map_err(|e| RemoteStorageError::Failed(e.to_string()))?;
                         let result = p.download(job, &item, &mut file);
-                        if result.is_err() {
-                            drop(file);
-                            let _ = std::fs::remove_file(&target);
+                        drop(file);
+                        match &result {
+                            // The storage may hold files that others put there, so the saved file is marked as a
+                            // download, with the item's public URL when it has one.
+                            Ok(()) => sharex_core::files::mark_downloaded(&target, p.url(&item).as_deref()),
+                            Err(_) => {
+                                let _ = std::fs::remove_file(&target);
+                            }
                         }
                         result
                     },

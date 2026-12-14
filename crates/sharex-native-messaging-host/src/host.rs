@@ -89,7 +89,9 @@ pub fn write_temp_file(temp_dir: &Path, message: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Creates a file that did not exist before (`create_new`), so an existing file is never written over.
+/// Creates a file that did not exist before (`create_new`), so an existing file is never written over. ShareX deletes
+/// a message file once read only when it is named this way, directly in the temp folder (`is_host_message_file` in
+/// `sharex-app`), so a change to the name is a change there too.
 fn create_unique(dir: &Path) -> io::Result<(PathBuf, File)> {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let mut last = io::Error::new(io::ErrorKind::AlreadyExists, "no free temp file name");

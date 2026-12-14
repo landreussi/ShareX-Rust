@@ -52,6 +52,7 @@ NESTED = {
     ("freetype-sys", "freetype2/src/tools/no-copyright"): False,  # FreeType's maintenance scripts, here and below
     ("freetype-sys", "freetype2/src/tools/update-copyright"): False,
     ("freetype-sys", "freetype2/src/tools/update-copyright-year"): False,
+    ("gpui", "examples/image/color.svg.LICENSE"): False,  # GPUI's own image example; `gpui` itself is an unused optional backend (`gpui-fast` is enabled)
     ("libsqlite3-sys", "sqlcipher/LICENSE"): False,  # the `sqlcipher` feature is off
     ("libwebp-sys", "vendor/COPYING"): True,
     ("libwebp-sys", "vendor/PATENTS"): True,

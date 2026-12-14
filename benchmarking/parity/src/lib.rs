@@ -9,7 +9,6 @@
 pub mod align;
 pub mod batch;
 pub mod compare;
-pub mod publish;
 pub mod rows;
 
 pub use compare::{compare, crop_border, CompareOptions, Comparison, Rect, Region, Report};

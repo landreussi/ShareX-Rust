@@ -853,6 +853,7 @@ impl EditorView {
         let (dx, dy) = match e.delta {
             ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
             ScrollDelta::Lines(l) => (l.x * 48.0, l.y * 48.0),
+            ScrollDelta::Pages(p) => (p.x * 144.0, p.y * 144.0),
         };
         if e.modifiers.control || e.modifiers.platform {
             if dy != 0.0 {

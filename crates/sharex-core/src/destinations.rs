@@ -37,7 +37,6 @@ pub const IMAGE_DESTINATIONS: DestinationList = DestinationList {
         ("Imgur", Some("Imgur")),
         ("ImageShack", Some("ImageShack")),
         ("Flickr", Some("Flickr")),
-        ("Photobucket", Some("Photobucket")),
         ("Chevereto", Some("Chevereto")),
         ("Vgyme", Some("vgy.me")),
         ("CustomImageUploader", None),

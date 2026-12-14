@@ -9,6 +9,11 @@ license.workspace = true
 anyhow.workspace = true
 ort.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# WinVerifyTrust and the signer's name, to check Microsoft's signature on ONNX Runtime's libraries before they are
+# loaded, and the share mode that keeps them unchanged until then. The version is the one already in Cargo.lock, so it adds no new packages.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem"] }
+
 # The build script puts Microsoft's ONNX Runtime next to the executables: it downloads the NuGet packages (`ureq`, as
 # `sharex-uploaders` uses it), checks them (`sha2`) and takes the library out of them (`zip`, as `sharex-core`).
 [build-dependencies]

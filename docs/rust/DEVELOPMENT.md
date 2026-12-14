@@ -22,7 +22,7 @@ A build makes three executables, which ship together in one folder (matching C# 
   sharex-native-messaging-host`). On Windows its build also puts `host-manifest-chrome.json` and
   `host-manifest-firefox.json` next to the executables; the Integration page registers those files with Chrome and
   Firefox, and they name the host by its file name. A release builds all binaries (`cargo build --release -p sharex -p
-  sharex-trigger -p sharex-native-messaging-host`) and ships the executables, the two manifests, `ShareX_File_Icon.ico`, the OCR models in `Models/` (copied there by `sharex-ocr`'s build) and ONNX Runtime, which `sharex-onnx`'s build downloads once from NuGet and copies there: `onnxruntime.dll`, `onnxruntime_providers_shared.dll` and `DirectML.dll` (for the Background remover's GPU device) on Windows, `libonnxruntime.so` and `libonnxruntime_providers_shared.so` on Linux, `libonnxruntime.dylib` on macOS (Apple silicon only: Microsoft ships none for Intel macOS), and their licences and third-party notices in `Licenses/`, where `sharex-tools`' build also writes the Independent JPEG Group's notice for its JPEG writer (`libjpeg-turbo_license.txt`). The packaging scripts in `packaging/` copy them and stop when one is missing. `sharex-trigger` lands beside `sharex`; on Linux `install-linux.sh`, the `.deb` and the `.rpm` also link it into `bin/` so compositor bindings find it on `PATH`, the AppImage runs it as `ShareX-….AppImage --trigger <job>`, and on macOS it is `ShareX.app/Contents/MacOS/sharex-trigger`. Without them ShareX still starts and only OCR and the Background remover report ONNX Runtime missing. Offline, set `SHAREX_ONNXRUNTIME_SKIP_DOWNLOAD=1` or `CARGO_NET_OFFLINE=true` (`cargo --offline` alone doesn't tell the build script) and point `ORT_DYLIB_PATH` at a library.
+  sharex-trigger -p sharex-native-messaging-host`) and ships the executables, the two manifests, `ShareX_File_Icon.ico`, the OCR models in `Models/` (copied there by `sharex-ocr`'s build) and ONNX Runtime, which `sharex-onnx`'s build downloads once from NuGet and copies there: `onnxruntime.dll`, `onnxruntime_providers_shared.dll` and `DirectML.dll` (for the Background remover's GPU device) on Windows, `libonnxruntime.so` and `libonnxruntime_providers_shared.so` on Linux, `libonnxruntime.dylib` on macOS (Apple silicon only: Microsoft ships none for Intel macOS), and their licences and third-party notices in `Licenses/`, where `sharex-tools`' build also writes the Independent JPEG Group's notice for its JPEG writer (`libjpeg-turbo_license.txt`). The packaging scripts in `packaging/` copy them and stop when one is missing. `sharex-trigger` lands beside `sharex`; on Linux `install-linux.sh`, the `.deb` and the `.rpm` also link it into `bin/` so compositor bindings find it on `PATH`, the AppImage runs it as `ShareX-….AppImage --trigger <job>`, and on macOS it is `ShareX.app/Contents/MacOS/sharex-trigger`. Without them ShareX still starts and only OCR and the Background remover report ONNX Runtime missing. Offline, set `SHAREX_ONNXRUNTIME_SKIP_DOWNLOAD=1` or `CARGO_NET_OFFLINE=true` (`cargo --offline` alone doesn't tell the build script) and point `ORT_DYLIB_PATH` at a library (debug builds only: a release build loads only the library next to it).
 
 The packaging scripts also write `Licenses/ThirdPartyNotices.txt` with `python3 scripts/third-party-notices.py --output <file>`: the licences of every crate in the executables and of the other third-party work in the packages, from the `Cargo.lock` being packaged. It is not committed, so a crate update needs no second commit. CI runs the script with `--check`, which fails when a crate has a notice file in a subfolder that its `NESTED` list does not cover, or no licence file and no template; fix the script in that pull request. Code ported or data copied from elsewhere gets an entry in the script's `OTHER` list.
 
@@ -81,24 +81,24 @@ comes before the task has finished finds it.
 
 ShareX also builds four packages patched in the public
 [ShareX/gpui-fast](https://github.com/ShareX/gpui-fast) (see [DEPENDENCIES.md](DEPENDENCIES.md)): `gpui-fast-linux`,
-`gpui-fast`, `gpui-fast-windows` and `accesskit_atspi_common`. Cargo fetches it
+`gpui-fast`, `gpui-fast-macos` and `accesskit_atspi_common`. Cargo fetches it
 itself, with no clone or sign-in, and its source is under `~/.cargo/git/checkouts/`. The branch `sharex` is GPUI Fast at
-the tag that `gpui-fast-linux` was published from, plus one commit per patch in `crates/gpui_linux`, a row for each in its
-`PATCHES.md`, and `sharex/gpui-fast-linux/Cargo.toml`, the package ShareX builds (version `0.1.22+sharex.N`). To change it,
+the tag that `gpui-fast-linux` was published from, plus one commit per patch in `crates/gpui_platform_linux`, a row for each in its
+`PATCHES.md`, and `sharex/gpui-fast-linux/Cargo.toml`, the package ShareX builds (version `0.1.23+sharex.N`). To change it,
 commit on `sharex`, update `PATCHES.md`, raise N, run `cargo test --manifest-path sharex/gpui-fast-linux/Cargo.toml --lib`,
 then move `rev` in the root `Cargo.toml`, `GPUI_LINUX_VERSION` in `startup_log.rs` and the lock entry in a PR of its own.
 The core crate works the same way: its patches are commits in `crates/gpui`, the package ShareX builds is
-`sharex/gpui-fast/Cargo.toml` (also `0.1.22+sharex.N`, its own N), its tests run with
+`sharex/gpui-fast/Cargo.toml` (also `0.1.23+sharex.N`, its own N), its tests run with
 `cargo test --manifest-path sharex/gpui-fast/Cargo.toml --lib`, and its version is `GPUI_CORE_VERSION` in
 `startup_log.rs`. All four packages (these two and the two below) come from the same `rev`.
-The Windows platform is a third such package, `sharex/gpui-fast-windows/Cargo.toml` (also `0.1.22+sharex.N`, its own N),
-with its patches in `crates/gpui_windows`; its tests need Windows
-(`cargo test --manifest-path sharex/gpui-fast-windows/Cargo.toml --lib`).
+The macOS platform is a third such package, `sharex/gpui-fast-macos/Cargo.toml` (also `0.1.23+sharex.N`, its own N),
+with its patches in `crates/gpui_platform_macos`; its tests need macOS
+(`cargo test --manifest-path sharex/gpui-fast-macos/Cargo.toml --lib`).
 A crate that GPUI Fast pulls in is patched in the same repository (AGENTS.md rule 14): `sharex/accesskit_atspi_common` is
-AccessKit's published `accesskit_atspi_common` 0.19.1 (reached through `accesskit_unix`), its source in that folder,
-versioned `0.19.1+sharex.N` and tested with `cargo test --manifest-path sharex/accesskit_atspi_common/Cargo.toml`. Each of
-the two has its own `[patch.crates-io]` entry at the same `rev` (#1720, #1226), and `startup_log.rs`'s test checks that
-the lock has them.
+AccessKit's published `accesskit_atspi_common` 0.21.2 (reached through `accesskit_unix`), its source in that folder,
+versioned `0.21.2+sharex.N` and tested with `cargo test --manifest-path sharex/accesskit_atspi_common/Cargo.toml`. Each of
+the two has its own `[patch.crates-io]` entry at the same `rev` (#1908, #1921, #1226), and `startup_log.rs`'s test checks that
+the lock has them. (`gpui-fast-windows` and `gpui-fast-apple` build unpatched from crates.io as of `0.1.23`.)
 Never push `main` or a tag of that repository: a `v*` tag starts upstream's publish workflow. To move to a new GPUI Fast
 version, rebase `sharex` onto its tag, one patch at a time.
 
@@ -190,7 +190,6 @@ cargo build -p parity --release
 target/release/parity compare reference.png port.png out/ [--threshold N] [--crop-border] [--fail]
 target/release/parity align reference.png port.png X Y W H [--range N]
 target/release/parity batch reference/ port/ out/ [--align-rows] [--crop-border]    # many screens, out/report.md
-target/release/parity publish out/ --pr N [--dry-run]                                # one sticky comment on a PR
 ```
 
 `compare` writes `side-by-side.png`, `diff.png` (the reference dimmed, differing pixels in magenta) and `overlay.png`
@@ -202,9 +201,8 @@ of up to 3 pixels from each image and prints how much it cut. `align` tries shif
 and finds layout shifts (a whole toolbar 1px off), `compare` the remaining rendering differences. More in
 [benchmarking/README.md](../../benchmarking/README.md). `batch` compares two folders of
 screenshots by file name and writes composites, zoomed crops and `report.md`; `--align-rows` stops a few pixels of
-vertical shift from marking the rest of the window as changed. `publish` posts that report to a pull request from your
-own machine (no CI minutes). A feature is checked when the remaining differences are only antialiasing of identical
-shapes.
+vertical shift from marking the rest of the window as changed. A feature is checked when the remaining differences are
+only antialiasing of identical shapes.
 
 ### At 125% and 150% on a 100% display (Windows)
 

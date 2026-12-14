@@ -11,8 +11,9 @@ name = "sharex-native-messaging-host"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
-# Starting ShareX outside the browser's job object (`CreateProcessW`) and the message box (`MessageBoxW`).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+# Starting ShareX outside the browser's job object (`CreateProcessW`), the message box (`MessageBoxW`) and the narrow
+# DLL search path (`SetDefaultDllDirectories`).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 serde_json.workspace = true

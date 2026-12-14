@@ -90,6 +90,18 @@ pub fn run(program: &Path, arguments: &[String], folder: &Path, environment: &[(
     }
 }
 
+/// Checks that the program of the slot is signed by the publisher that signed the launcher.
+///
+/// A launcher whose own signature does not verify refuses to start anything: it was changed after it was signed.
+/// A program whose signature does not verify is refused the same way.
+pub fn check_signed_like_launcher(launcher: &Path, program: &Path) -> Result<()> {
+    let Some(expected) = sharex_updater::sys::authenticode_signer(launcher)? else {
+        return Ok(());
+    };
+    let signer = sharex_updater::sys::authenticode_signer(program)?;
+    super::require_same_signer(program, Some(&expected), signer.as_ref())
+}
+
 /// The root of the slots is next to the launcher on Windows.
 pub fn default_slot_root(_launcher: &Path) -> Option<PathBuf> {
     None

@@ -108,9 +108,6 @@ pub(crate) const ENCRYPTED_MEMBERS: &[&[&str]] = &[
     &["FlickrOAuthInfo", "AuthSecret"],
     &["FlickrOAuthInfo", "AuthVerifier"],
     &["FlickrOAuthInfo", "UserSecret"],
-    &["PhotobucketOAuthInfo", "AuthSecret"],
-    &["PhotobucketOAuthInfo", "AuthVerifier"],
-    &["PhotobucketOAuthInfo", "UserSecret"],
 ];
 
 /// The tag of a value kept in the system's secret store (Keychain on macOS, the Secret Service on Linux), followed by
@@ -602,7 +599,7 @@ impl LegacySecrets {
     }
 
     /// Drops every remembered encrypted value whose pointer equals `prefix` or starts with `prefix`
-    /// (for example `"/PhotobucketOAuthInfo/"` or `"/Mega"`).
+    /// (for example `"/FlickrOAuthInfo/"` or `"/Mega"`).
     pub fn forget_prefix(&mut self, prefix: &str) {
         let dropped: Vec<String> = self.entries.iter().filter(|e| e.pointer.starts_with(prefix)).map(|e| e.pointer.clone()).collect();
         self.retire_where(|e| e.pointer.starts_with(prefix));
@@ -1289,7 +1286,6 @@ fn destination_of_key(key: &str) -> Option<&'static str> {
     const PREFIXES: &[(&str, &str)] = &[
         ("Imgur", "Imgur"),
         ("Flickr", "Flickr"),
-        ("Photobucket", "Photobucket"),
         ("Vgyme", "Vgyme"),
         ("Gist", "Gist"),
         ("Dropbox", "Dropbox"),
@@ -1955,7 +1951,7 @@ mod tests {
         let mut config = loaded(json!({
             "MegaEmail": "a@b.c",
             "MegaPassword": "$DPAPIEncrypted$AQAA",
-            "PhotobucketOAuthInfo": {
+            "FlickrOAuthInfo": {
                 "ConsumerKey": "ck",
                 "AuthSecret": "$DPAPIEncrypted$AQAB",
                 "UserSecret": "$DPAPIEncrypted$AQAC"
@@ -1989,9 +1985,9 @@ mod tests {
         assert_eq!(saved2.ftp_account_list[0].password.as_deref(), Some("$DPAPIEncrypted$AQA1"));
 
         // `forget_prefix` and `forget_pointer` drop cleared credentials permanently.
-        config.photobucket_oauth_info = None;
-        config.legacy_secrets.forget_prefix("/PhotobucketOAuthInfo/");
-        assert!(!config.legacy_secrets.unreadable().any(|p| p.starts_with("/PhotobucketOAuthInfo/")));
+        config.flickr_oauth_info = None;
+        config.legacy_secrets.forget_prefix("/FlickrOAuthInfo/");
+        assert!(!config.legacy_secrets.unreadable().any(|p| p.starts_with("/FlickrOAuthInfo/")));
 
         config.mega_session_id.clear();
         config.mega_master_key.clear();

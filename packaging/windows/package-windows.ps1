@@ -4,7 +4,13 @@ param(
     [string]$Version = "",
     [string]$PrebuiltDir = "",
     [string]$OutputDir = "Output",
-    [switch]$SkipSetup
+    [switch]$SkipSetup,
+    # Take Licenses\ThirdPartyNotices.txt from the prebuilt folder as it is instead of writing it: the release
+    # workflow writes it where the Rust toolchain is and packages (and signs) in a job that has none.
+    [switch]$UsePrebuiltNotices,
+    # Sign the setup and the uninstaller it carries with the ShareX certificate, through sign-file.ps1 as Inno Setup's
+    # sign tool. The release workflow's packaging job passes it once it has signed the executables.
+    [switch]$Sign
 )
 
 $ErrorActionPreference = "Stop"
@@ -64,15 +70,22 @@ if (-not (Test-Path -LiteralPath $ijgNotice -PathType Leaf)) {
 
 # Every crate's and other third-party notice is written from Cargo.lock into the staged Licenses folder (#1354). Each
 # candidate is tried, because `python` and `python3` can be the Microsoft Store's stub, which only opens the Store.
-$python = @(@("py", "-3"), @("python3"), @("python")) | Where-Object {
-    $exe = $_[0]
-    $pyArgs = @($_ | Select-Object -Skip 1)
-    (Get-Command $exe -ErrorAction SilentlyContinue) -and $(try { & $exe @pyArgs --version *> $null; $LASTEXITCODE -eq 0 } catch { $false })
-} | Select-Object -First 1
-if (-not $python) {
-    throw "Python 3 is needed to write the third-party notices (scripts/third-party-notices.py)"
+if ($UsePrebuiltNotices) {
+    $prebuiltNotices = Join-Path $resolvedPrebuilt "Licenses\ThirdPartyNotices.txt"
+    if (-not (Test-Path -LiteralPath $prebuiltNotices -PathType Leaf)) {
+        throw "Missing $prebuiltNotices (-UsePrebuiltNotices takes the notices the build wrote)"
+    }
+} else {
+    $python = @(@("py", "-3"), @("python3"), @("python")) | Where-Object {
+        $exe = $_[0]
+        $pyArgs = @($_ | Select-Object -Skip 1)
+        (Get-Command $exe -ErrorAction SilentlyContinue) -and $(try { & $exe @pyArgs --version *> $null; $LASTEXITCODE -eq 0 } catch { $false })
+    } | Select-Object -First 1
+    if (-not $python) {
+        throw "Python 3 is needed to write the third-party notices (scripts/third-party-notices.py)"
+    }
+    $noticesScript = Join-Path $repoRoot "scripts\third-party-notices.py"
 }
-$noticesScript = Join-Path $repoRoot "scripts\third-party-notices.py"
 
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 $resolvedOutput = (Resolve-Path $OutputDir).Path
@@ -85,15 +98,26 @@ try {
     Copy-Item -LiteralPath (Join-Path $resolvedPrebuilt "sharex.exe") -Destination (Join-Path $stageDir "sharex.exe") -Force
     Copy-Item -LiteralPath (Join-Path $resolvedPrebuilt "sharex-trigger.exe") -Destination (Join-Path $stageDir "sharex-trigger.exe") -Force
     Copy-Item -LiteralPath (Join-Path $resolvedPrebuilt "sharex-native-messaging-host.exe") -Destination (Join-Path $stageDir "sharex-native-messaging-host.exe") -Force
+    # FFmpeg for recording and the video tools, put in the prebuilt folder by the release workflow (its licence comes
+    # with the Licenses folder). A local package without it records with the FFmpeg the user sets up.
+    $ffmpegPath = Join-Path $resolvedPrebuilt "ffmpeg.exe"
+    if (Test-Path -LiteralPath $ffmpegPath -PathType Leaf) {
+        Copy-Item -LiteralPath $ffmpegPath -Destination (Join-Path $stageDir "ffmpeg.exe") -Force
+    } else {
+        Write-Warning "No ffmpeg.exe in $resolvedPrebuilt; the package will not include FFmpeg."
+    }
 
     Get-ChildItem -Path $resolvedPrebuilt -Filter "*.dll" -File | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stageDir $_.Name) -Force
     }
     Copy-Item -LiteralPath (Join-Path $resolvedPrebuilt "Licenses") -Destination (Join-Path $stageDir "Licenses") -Recurse -Force
-    $pythonArgs = @($python | Select-Object -Skip 1)
-    & $python[0] @pythonArgs $noticesScript --output (Join-Path $stageDir "Licenses\ThirdPartyNotices.txt")
-    if ($LASTEXITCODE -ne 0) {
-        throw "scripts/third-party-notices.py failed"
+    # With -UsePrebuiltNotices the notices came with the Licenses folder copied above.
+    if (-not $UsePrebuiltNotices) {
+        $pythonArgs = @($python | Select-Object -Skip 1)
+        & $python[0] @pythonArgs $noticesScript --output (Join-Path $stageDir "Licenses\ThirdPartyNotices.txt")
+        if ($LASTEXITCODE -ne 0) {
+            throw "scripts/third-party-notices.py failed"
+        }
     }
 
     foreach ($manifest in @("host-manifest-chrome.json", "host-manifest-firefox.json")) {
@@ -156,13 +180,20 @@ try {
         }
 
         $issPath = Join-Path $PSScriptRoot "ShareX-setup.iss"
-        & $iscc.Source `
-            "/DPlatform=$Arch" `
-            "/DMyAppVersion=$Version" `
-            "/DMyAppReleaseDirectory=$stageDir" `
-            "/DMyAppOutputDirectory=$resolvedOutput" `
-            "/DMyAppRootDirectory=$repoRoot" `
-            $issPath
+        $isccArgs = @(
+            "/DPlatform=$Arch",
+            "/DMyAppVersion=$Version",
+            "/DMyAppReleaseDirectory=$stageDir",
+            "/DMyAppOutputDirectory=$resolvedOutput",
+            "/DMyAppRootDirectory=$repoRoot"
+        )
+        if ($Sign) {
+            # Inno Setup puts the quoted file name for $f and a quote for $q.
+            $signScript = Join-Path $PSScriptRoot "sign-file.ps1"
+            $isccArgs += '/Sartifact=pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $q' + $signScript + '$q $f'
+            $isccArgs += "/DSignSetup"
+        }
+        & $iscc.Source @isccArgs $issPath
         if ($LASTEXITCODE -ne 0) {
             throw "ISCC.exe failed with exit code $LASTEXITCODE"
         }

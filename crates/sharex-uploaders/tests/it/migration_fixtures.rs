@@ -703,15 +703,19 @@ fn oauth1_uploaders_migrate_and_seal_tokens_and_consumer_secrets() {
         user_secret: "flickr-usec-1".into(),
         ..Default::default()
     });
-    uploaders.photobucket_oauth_info = Some(OAuthInfo {
-        consumer_key: "pb-key".into(),
-        consumer_secret: "pb-csec-1".into(),
-        auth_token: "pb-atok-1".into(),
-        auth_secret: "pb-asec-1".into(),
-        user_token: "pb-utok-1".into(),
-        user_secret: "pb-usec-1".into(),
-        ..Default::default()
-    });
+    // ShareX ships no Photobucket uploader any more: a C# account is kept as an unknown key, and it must neither become
+    // an instance nor reach the routes table.
+    uploaders.other.insert(
+        "PhotobucketOAuthInfo".into(),
+        serde_json::json!({
+            "ConsumerKey": "pb-key",
+            "ConsumerSecret": "pb-csec-1",
+            "AuthToken": "pb-atok-1",
+            "AuthSecret": "pb-asec-1",
+            "UserToken": "pb-utok-1",
+            "UserSecret": "pb-usec-1"
+        }),
+    );
 
     let oauth1_secrets = [
         "flickr-csec-1",
@@ -744,11 +748,9 @@ fn oauth1_uploaders_migrate_and_seal_tokens_and_consumer_secrets() {
     }
 
     let flickr = migrated.table.instances.iter().find(|i| i.uploader == "Flickr").expect("Flickr instance");
-    let photobucket = migrated.table.instances.iter().find(|i| i.uploader == "Photobucket").expect("Photobucket instance");
+    assert!(migrated.table.instances.iter().all(|i| i.uploader != "Photobucket"));
     assert!(flickr.secret_ref.is_some());
-    assert!(photobucket.secret_ref.is_some());
     assert!(!has_inline_secrets(&flickr.settings));
-    assert!(!has_inline_secrets(&photobucket.settings));
 
     // Hydrating against a different legacy account uses only the sealed instance's credentials.
     let mut other_base = UploadersConfig::default();
@@ -771,18 +773,8 @@ fn oauth1_uploaders_migrate_and_seal_tokens_and_consumer_secrets() {
     assert_eq!(f_info.user_token, "flickr-utok-1");
     assert_eq!(f_info.user_secret, "flickr-usec-1");
 
-    let (hydrated_pb, _) = try_apply_instance_to_config_with_secrets(&UploadersConfig::default(), photobucket, Some(&store)).unwrap();
-    let pb_info = hydrated_pb.photobucket_oauth_info.as_ref().expect("hydrated PhotobucketOAuthInfo");
-    assert_eq!(pb_info.consumer_key, "pb-key");
-    assert_eq!(pb_info.consumer_secret, "pb-csec-1");
-    assert_eq!(pb_info.auth_token, "pb-atok-1");
-    assert_eq!(pb_info.auth_secret, "pb-asec-1");
-    assert_eq!(pb_info.user_token, "pb-utok-1");
-    assert_eq!(pb_info.user_secret, "pb-usec-1");
-
     // Fails closed when the secret store is unavailable.
     assert!(try_apply_instance_to_config_with_secrets(&other_base, flickr, None).is_err());
-    assert!(try_apply_instance_to_config_with_secrets(&other_base, photobucket, None).is_err());
 }
 
 #[test]

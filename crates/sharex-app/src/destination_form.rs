@@ -95,13 +95,11 @@ pub struct FormField {
 }
 
 /// Whether a `null` member is a struct-valued setting the form has no editor for (`*UserInfo`,
-/// `ImgurSelectedAlbum`, `PhotobucketAccountInfo`): shown as an empty text box it would let a typed string replace
+/// `ImgurSelectedAlbum`): shown as an empty text box it would let a typed string replace
 /// the struct, so the form leaves it out and the JSON view keeps it untouched.
 fn is_struct_member(key: &str, value: &serde_json::Value) -> bool {
     value.is_null()
-        && (key.ends_with("UserInfo")
-            || key == "ImgurSelectedAlbum"
-            || key == "PhotobucketAccountInfo")
+        && (key.ends_with("UserInfo") || key == "ImgurSelectedAlbum")
 }
 
 /// The editor kind for a member's JSON value (`CreateEditor`'s type checks): string, bool, integer, other
@@ -1281,7 +1279,6 @@ mod tests {
         let base = json!({
             "GoogleDriveUserInfo": null,
             "ImgurSelectedAlbum": null,
-            "PhotobucketAccountInfo": null,
             "Note": null,
             "Bucket": "b",
         });

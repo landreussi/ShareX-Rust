@@ -184,11 +184,12 @@ pub fn open_detached<T: 'static>(opening: gpui::Task<anyhow::Result<T>>, what: &
 /// from [`fonts::font`], and a width measured before a window shapes the text comes from [`fonts::Shaper`] (`tests/kerning_guard.rs`
 /// keeps it so).
 pub mod fonts {
-    use gpui::{App, Font, FontFeatures, SharedString, Styled, TextRun, WindowTextSystem};
+    use gpui::{App, Font, FontFeatureTag, FontFeatures, SharedString, Styled, TextRun, WindowTextSystem};
     use std::borrow::Cow;
-    use std::sync::{Arc, LazyLock};
+    use std::sync::LazyLock;
 
-    static FEATURES: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("kern".into(), 1)])));
+    const KERN: FontFeatureTag = FontFeatureTag::expect_valid(*b"kern");
+    static FEATURES: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new([(KERN, 1)]));
 
     /// The OpenType features text is shaped with: kerning on, as HarfBuzz shapes it.
     pub fn features() -> FontFeatures {
@@ -197,12 +198,17 @@ pub mod fonts {
 
     /// `features` with `kern` turned on and the rest kept.
     pub fn kerned(features: &FontFeatures) -> FontFeatures {
-        if features.0.iter().any(|(tag, value)| tag == "kern" && *value == 1) {
+        if features.tag_value_list().iter().any(|&(tag, value)| tag == KERN && value == 1) {
             return features.clone();
         }
-        let mut list: Vec<(String, u32)> = features.0.iter().filter(|(tag, _)| tag != "kern").cloned().collect();
-        list.push(("kern".into(), 1));
-        FontFeatures(Arc::new(list))
+        FontFeatures::new(
+            features
+                .tag_value_list()
+                .iter()
+                .copied()
+                .filter(|&(tag, _)| tag != KERN)
+                .chain([(KERN, 1)]),
+        )
     }
 
     /// `family` at the normal weight, with the [`features`] text is shaped with: the font of a `TextRun` or a

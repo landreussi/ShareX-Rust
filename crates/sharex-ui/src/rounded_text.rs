@@ -264,8 +264,7 @@ impl Element for RoundedText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::FontFeatures;
-    use std::sync::Arc;
+    use gpui::{FontFeatureTag, FontFeatures};
 
     #[test]
     fn widths_round_up_to_whole_device_pixels_as_avalonia_rounds_them() {
@@ -291,9 +290,10 @@ mod tests {
 
     #[test]
     fn kerning_is_turned_on_and_other_features_kept() {
-        let features = FontFeatures(Arc::new(vec![("calt".into(), 0), ("kern".into(), 0)]));
-        assert_eq!(kerned(&features).0.as_slice(), &[("calt".to_string(), 0), ("kern".to_string(), 1)]);
-        assert_eq!(kerned(&FontFeatures::default()).0.as_slice(), &[("kern".to_string(), 1)]);
+        let kern = FontFeatureTag::expect_valid(*b"kern");
+        let features = FontFeatures::new([(FontFeatureTag::CALT, 0), (kern, 0)]);
+        assert_eq!(kerned(&features).tag_value_list(), &[(FontFeatureTag::CALT, 0), (kern, 1)]);
+        assert_eq!(kerned(&FontFeatures::default()).tag_value_list(), &[(kern, 1)]);
     }
 
     #[test]

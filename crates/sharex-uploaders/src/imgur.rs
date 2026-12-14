@@ -215,7 +215,8 @@ fn internal_upload(
         };
         vec![bearer]
     } else {
-        let client_id = auth.as_deref().map(|a| a.client_id.as_str()).unwrap_or("");
+        // Without an account C# uploads with the built-in client (`ImgurImageUploaderService.CreateUploader`).
+        let client_id = auth.as_deref().map(|a| a.client_id.as_str()).unwrap_or(crate::api_keys::IMGUR_CLIENT_ID);
         vec![("Authorization".to_string(), format!("Client-ID {client_id}"))]
     };
 

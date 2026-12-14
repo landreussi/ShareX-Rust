@@ -3,6 +3,7 @@
 //!
 //! Uploads block; run them on a background thread. Progress and cancellation go through [`Job`].
 
+pub mod api_keys;
 pub mod azure;
 pub mod b2;
 pub mod box_storage;
@@ -284,13 +285,14 @@ pub fn upload_to_service(
         UploaderService::Image("Imgur") => services::imgur(job, config, data, file_name),
         UploaderService::Image("ImageShack") => image_hosts::imageshack(job, config, data, file_name),
         UploaderService::Image("Flickr") => image_hosts::flickr(job, config, data, file_name),
-        UploaderService::Image("Photobucket") => image_hosts::photobucket(job, config, data, file_name),
         UploaderService::Image("Chevereto") => image_hosts::chevereto(job, config, data, file_name),
         UploaderService::Image("Vgyme") => image_hosts::vgyme(job, config, data, file_name),
         UploaderService::Image("CustomImageUploader") => {
             services::custom(job, config, CustomUploaderDestinationType::ImageUploader, config.custom_image_uploader_selected, Some(data), file_name, "", interaction)
         }
-        UploaderService::Image(other) => not_available(IMAGE_DESTINATIONS.describe(other)),
+        // Every image destination the list has is handled above, so `other` is one this version does not have (or no
+        // longer has, as Photobucket): name it as it is, not as the list's first entry.
+        UploaderService::Image(other) => not_available(other),
         UploaderService::Text(dest) => {
             let text = String::from_utf8_lossy(&data).into_owned();
             upload_text_to(job, config, dest, data, &text, file_name, interaction)
@@ -327,14 +329,13 @@ pub fn upload_with_filters(
                 "Imgur" => services::imgur(job, config, data, file_name),
                 "ImageShack" => image_hosts::imageshack(job, config, data, file_name),
                 "Flickr" => image_hosts::flickr(job, config, data, file_name),
-                "Photobucket" => image_hosts::photobucket(job, config, data, file_name),
                 "Chevereto" => image_hosts::chevereto(job, config, data, file_name),
                 "Vgyme" => image_hosts::vgyme(job, config, data, file_name),
                 "CustomImageUploader" => {
                     services::custom(job, config, CustomUploaderDestinationType::ImageUploader, config.custom_image_uploader_selected, Some(data), file_name, "", interaction)
                 }
                 "FileUploader" => upload_file_to_kind(job, config, &destinations.image_file, kind, data, file_name, interaction),
-                other => not_available(IMAGE_DESTINATIONS.describe(other)),
+                other => not_available(other),
             },
             DataKind::Text => {
                 if destinations.text == "FileUploader" {

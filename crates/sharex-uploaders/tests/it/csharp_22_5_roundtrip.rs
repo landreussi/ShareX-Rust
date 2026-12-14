@@ -108,8 +108,7 @@ fn defaults_for(file: &str) -> Value {
         _ => {
             let mut up = serde_json::to_value(UploadersConfig::default()).unwrap();
             let oauth = serde_json::to_value(sharex_uploaders::oauth::OAuthInfo::default()).unwrap();
-            up["FlickrOAuthInfo"] = oauth.clone();
-            up["PhotobucketOAuthInfo"] = oauth;
+            up["FlickrOAuthInfo"] = oauth;
             let folder = serde_json::to_value(sharex_uploaders::config::BoxFileEntry::default()).unwrap();
             up["BoxSelectedFolder"]["parent"] = folder;
             up

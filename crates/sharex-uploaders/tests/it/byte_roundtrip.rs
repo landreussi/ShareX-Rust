@@ -279,7 +279,8 @@ fn byte_roundtrip_uploaders_config() {
     let actual = uploaders_save_bytes("uploaders-config", &mut config);
     // Not byte-identical: key order only. The struct's declaration order diverges from the C#
     // declaration order the fixture was written in, so 239 of 282 lines sit at different
-    // positions (the file ends at the FTP fields instead of `ApplicationVersion`). Every value
+    // positions (the file ends at the FTP fields instead of `ApplicationVersion`, and the Photobucket accounts, which
+    // this port has no uploader for, are kept as unknown keys after the known ones). Every value
     // round trips — crates/sharex-uploaders/tests/it/config_roundtrip.rs pins that at the value
     // level — and two assertions pin the bytes: the first differing line, and the sorted line
     // multiset (the same lines, a different order).
@@ -287,9 +288,9 @@ fn byte_roundtrip_uploaders_config() {
         "UploadersConfig.json",
         &fixture_bytes(UPLOADERS_CONFIG),
         &actual,
-        39,
-        r#"  "PastebinSettings": {"#,
-        r#"  "GistOAuth2Info": null,"#,
+        31,
+        r#"  "PhotobucketOAuthInfo": null,"#,
+        r#"  "CheveretoUploader": {"#,
     );
     assert_same_lines_reordered(
         "UploadersConfig.json",
@@ -315,9 +316,9 @@ fn byte_roundtrip_uploaders_config_accounts() {
         "UploadersConfig.accounts.json",
         &fixture_bytes(UPLOADERS_ACCOUNTS),
         &actual,
-        50,
-        r#"  "PastebinSettings": {"#,
-        r#"  "GistOAuth2Info": null,"#,
+        42,
+        r#"  "PhotobucketOAuthInfo": null,"#,
+        r#"  "CheveretoUploader": {"#,
     );
     let mut fixture = split_lines(&fixture_bytes(UPLOADERS_ACCOUNTS));
     let mut written = split_lines(&actual);

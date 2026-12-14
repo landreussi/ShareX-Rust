@@ -43,6 +43,11 @@ const MAX_OUTPUT_LATENCY: f64 = 5.0;
 /// pictures start without it: FFmpeg decoding the sound and the output starting up.
 const SOUND_START_GRACE: f64 = 1.5;
 
+/// FFmpeg's input option for the file being played: FFmpeg may read local files and pipes for it and nothing else, so
+/// a playlist or another file that names further inputs inside it, under a video's name, can't make FFmpeg fetch a
+/// network address or open one of its other protocols. It goes before the `-i` it is for.
+const LOCAL_INPUT: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
+
 /// The output's reported latency, in seconds, as far as playback believes it: not negative and at most
 /// [`MAX_OUTPUT_LATENCY`].
 fn believed_latency(latency: f64) -> f64 {
@@ -239,6 +244,13 @@ fn read_full(from: &mut impl Read, buf: &mut [u8]) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// `ffmpeg -i <input>`, which reports what the file holds.
+fn probe_command(ffmpeg: &Path, input: &std::ffi::OsStr) -> Command {
+    let mut c = Command::new(ffmpeg);
+    c.args(["-nostdin", "-hide_banner"]).args(LOCAL_INPUT).arg("-i").arg(input);
+    c
+}
+
 /// A file FFmpeg can read, and what it said about it.
 struct Source {
     ffmpeg: PathBuf,
@@ -256,9 +268,7 @@ impl Source {
     fn open(path: &Path, ffmpeg: &Path) -> Result<Option<Source>> {
         let mut input = OsString::from("file:");
         input.push(path.as_os_str());
-        let output = Command::new(ffmpeg)
-            .args(["-nostdin", "-hide_banner", "-i"])
-            .arg(&input)
+        let output = probe_command(ffmpeg, &input)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -291,7 +301,7 @@ impl Source {
         if copyts {
             c.arg("-copyts");
         }
-        c.arg("-i").arg(&self.input).stdin(Stdio::null());
+        c.args(LOCAL_INPUT).arg("-i").arg(&self.input).stdin(Stdio::null());
         c
     }
 
@@ -934,6 +944,14 @@ pub fn thumbnails(path: &Path, ffmpeg: &Path, duration: f64, count: usize, max: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffmpeg_reads_only_local_files_for_the_media() {
+        let args = |c: &Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+        assert_eq!(args(&probe_command(Path::new("ffmpeg"), std::ffi::OsStr::new("file:in.mp4"))), "-nostdin -hide_banner -protocol_whitelist file,pipe -i file:in.mp4");
+        let source = Source { ffmpeg: "ffmpeg".into(), input: "file:in.mp4".into(), probe: Probe::default(), video: 0, duration: 1.0, fps: 30.0 };
+        assert_eq!(args(&source.command(1.5, "error", true)), "-nostdin -hide_banner -nostats -loglevel error -ss 1.500000 -copyts -protocol_whitelist file,pipe -i file:in.mp4");
+    }
 
     #[test]
     fn pictures_wait_for_the_sound_through_the_outputs_latency() {

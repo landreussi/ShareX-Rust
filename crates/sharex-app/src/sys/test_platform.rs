@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle, DummyKeyboardMapper,
+    Action, ActivityGuard, AnyWindowHandle, ClipboardItem, CursorStyle, DummyKeyboardMapper,
     ForegroundExecutor, Keymap, Menu, MenuItem, NoopTextSystem, OperatingSystem, PathPromptOptions, Platform,
     PlatformDisplay, PlatformDispatcher, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTarget,
     PlatformTextSystem, PlatformWindow, Priority, RunnableVariant, Task, ThermalState, WindowAppearance,
@@ -128,10 +128,6 @@ impl SilentStartupPlatform {
 impl Platform for SilentStartupPlatform {
     fn platform_info(&self) -> gpui::PlatformInfo {
         gpui::PlatformInfo { os: OperatingSystem::Unknown, target: PlatformTarget::Native }
-    }
-
-    fn background_executor(&self) -> BackgroundExecutor {
-        BackgroundExecutor::new(self.dispatcher.clone())
     }
 
     fn foreground_executor(&self) -> ForegroundExecutor {
